@@ -12,9 +12,10 @@ trap cleanup EXIT
 export CLANG_MODULE_CACHE_PATH="$root/module-cache"
 configure_identity() {
     local build_type=$1 flags=$2 override=$3 expected=$4
+    shift 4
     if ! cmake -S "$source_dir" -B "$root/configure" -G Ninja -DBEAM_ENABLE_DESKTOP=ON \
         -DBUILD_TESTING=OFF "-DCMAKE_BUILD_TYPE=$build_type" "-DCMAKE_CXX_FLAGS=$flags" \
-        "-DBEAM_MACOS_BUNDLE_ID=$override" > "$root/configure.log" 2>&1; then
+        "-DBEAM_MACOS_BUNDLE_ID=$override" "$@" > "$root/configure.log" 2>&1; then
         cat "$root/configure.log" >&2
         return 1
     fi
@@ -23,7 +24,19 @@ configure_identity() {
     unregister_app "$root/configure/apps.noindex/beam-desktop.app" >/dev/null 2>&1
 }
 configure_identity Debug '' '' org.beam.desktop.dev
-configure_identity Release '' '' org.beam.desktop
+# Simulate a Homebrew upgrade in an already-configured build directory.
+expired="$root/removed-openssl"
+configure_identity Release '' '' org.beam.desktop \
+    "-DOPENSSL_INCLUDE_DIR:PATH=$expired/include" \
+    "-DOPENSSL_CRYPTO_LIBRARY:FILEPATH=$expired/lib/libcrypto.dylib" \
+    "-DOPENSSL_SSL_LIBRARY:FILEPATH=$expired/lib/libssl.dylib" \
+    "-D_OPENSSL_INCLUDEDIR:INTERNAL=$expired/include" \
+    "-D_OPENSSL_LIBDIR:INTERNAL=$expired/lib" \
+    "-Dpkgcfg_lib__OPENSSL_crypto:FILEPATH=$expired/lib/libcrypto.dylib"
+if grep -F -- "$expired" "$root/configure/CMakeCache.txt"; then
+    echo 'The Release configure retained paths to the removed OpenSSL installation' >&2
+    exit 1
+fi
 configure_identity RelWithDebInfo '' '' org.beam.desktop.dev
 configure_identity Release -fsanitize=address '' org.beam.desktop.dev
 configure_identity Release '' org.beam.desktop.experiment org.beam.desktop.experiment

@@ -23,6 +23,9 @@ export CLANG_TIDY="$(brew --prefix llvm)/bin/clang-tidy"
 
 Formatting and linting require LLVM 23; check the installed versions before running
 contributor checks. Bonjour is included with macOS.
+If a Homebrew upgrade removes OpenSSL paths cached in an existing build, Beam
+refreshes them on the next configure. Use `-DOPENSSL_ROOT_DIR=/path/to/openssl`
+to select a custom prefix.
 
 On Debian/Ubuntu, install `build-essential`, `libssl-dev` (OpenSSL 3.0+), `perl`, `cmake`, `git`,
 `libavahi-compat-libdnssd-dev`, and `avahi-daemon`. Linux discovery requires a
