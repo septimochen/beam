@@ -300,22 +300,32 @@ final class DesktopModel: ObservableObject {
     if showPairing { pairingAction("snapshot") }
     do {
       for event in try bridge.events() { report(event) }
-      sending = bridge.sending
-      receiving = bridge.receiving
-      checking = bridge.checking
+      updateIfChanged(\.sending, bridge.sending)
+      updateIfChanged(\.receiving, bridge.receiving)
+      updateIfChanged(\.checking, bridge.checking)
       if receiveStartPending {
-        receiveStatus = "Updating receive settings…"
+        updateIfChanged(\.receiveStatus, "Updating receive settings…")
         startReceivingWhenReady()
       }
     } catch {
-      lastResult = error.localizedDescription
+      updateIfChanged(\.lastResult, error.localizedDescription)
     }
+  }
+
+  // Published setters notify SwiftUI even when the bridge reports the same value.
+  private func updateIfChanged<Value: Equatable>(
+    _ property: ReferenceWritableKeyPath<DesktopModel, Value>, _ value: Value
+  ) {
+    guard self[keyPath: property] != value else { return }
+    self[keyPath: property] = value
   }
 
   private func report(_ event: BeamDesktopEvent) {
     if event.checking {
-      connectivityStatus = event.message
-      deviceChecks[checkedDevice] = event.message
+      updateIfChanged(\.connectivityStatus, event.message)
+      if deviceChecks[checkedDevice] != event.message {
+        deviceChecks[checkedDevice] = event.message
+      }
       return
     }
     if event.sending && syncing {
@@ -329,13 +339,17 @@ final class DesktopModel: ObservableObject {
         syncProgress = nil
         syncing = false
       case .progress:
+        let status: String
         switch event.stage {
-        case .hashing: syncStatus = "Scanning folder…"
-        case .connecting: syncStatus = "Connecting to Android…"
-        case .transferring: syncStatus = "Transferring folder files…"
-        default: syncStatus = "Verifying destination…"
+        case .hashing: status = "Scanning folder…"
+        case .connecting: status = "Connecting to Android…"
+        case .transferring: status = "Transferring folder files…"
+        default: status = "Verifying destination…"
         }
-        syncProgress = event.total == 0 ? nil : min(1, Double(event.bytes) / Double(event.total))
+        updateIfChanged(\.syncStatus, status)
+        updateIfChanged(
+          \.syncProgress, event.total == 0 ? nil : min(1, Double(event.bytes) / Double(event.total))
+        )
       default: break
       }
       return
@@ -369,13 +383,15 @@ final class DesktopModel: ObservableObject {
         ? "Sent and verified with \(event.message)" : "Received and verified \(event.filename)"
       status = "\(description) (\(humanSize(Double(event.bytes))))"
       progress = 1
-      lastResult = status
-      if !event.sending && event.contentKind == .text { receivedText = event.text }
+      updateIfChanged(\.lastResult, status)
+      if !event.sending && event.contentKind == .text {
+        updateIfChanged(\.receivedText, event.text)
+      }
       onNotification?(status)
     case .failed:
       status = "Transfer stopped: \(event.message)"
       progress = 0
-      lastResult = status
+      updateIfChanged(\.lastResult, status)
       onNotification?(status)
     case .warning:
       status = "LAN advertisement unavailable: \(event.message)"
@@ -386,11 +402,11 @@ final class DesktopModel: ObservableObject {
       return
     }
     if event.sending {
-      sendStatus = status
-      sendProgress = progress
+      updateIfChanged(\.sendStatus, status)
+      updateIfChanged(\.sendProgress, progress)
     } else {
-      receiveStatus = status
-      receiveProgress = progress
+      updateIfChanged(\.receiveStatus, status)
+      updateIfChanged(\.receiveProgress, progress)
     }
   }
 
@@ -419,12 +435,12 @@ final class DesktopModel: ObservableObject {
     do {
       let values = try bridge.pairing(command: command, arguments: arguments)
       guard values.count >= 7 else { return }
-      pairingValues = values
+      updateIfChanged(\.pairingValues, values)
       if values[0] != lastPairingState {
         lastPairingState = values[0]
         if values[0] == "awaiting approval" { pairingAlias = values[4] }
         if values[0] == "paired" { refreshPeers() }
       }
-    } catch { pairingError = error.localizedDescription }
+    } catch { updateIfChanged(\.pairingError, error.localizedDescription) }
   }
 }

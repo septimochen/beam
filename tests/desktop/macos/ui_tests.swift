@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import Foundation
 import SwiftUI
@@ -198,6 +199,12 @@ private func tests() throws {
   try require(empty.selectFiles([file]) && !empty.sending, "Drop sent automatically")
   empty.send()
   try require(!empty.sending, "Unpaired send was allowed")
+  empty.poll()
+  var idleUpdates = 0
+  let idleObserver = empty.objectWillChange.sink { idleUpdates += 1 }
+  for _ in 0..<10 { empty.poll() }
+  idleObserver.cancel()
+  try require(idleUpdates == 0, "Idle polling republished \(idleUpdates) UI updates")
   // Check AppKit's URL pasteboard adapter and close-to-menu-bar policy without
   // opening a real window, requesting notification access, or touching clipboard.
   _ = NSApplication.shared

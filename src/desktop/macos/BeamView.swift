@@ -10,7 +10,7 @@ struct BeamView: View {
         Text("Share").tag("Share")
         Text("Folder Sync").tag("Folder Sync")
         Text("Devices").tag("Devices")
-      }.pickerStyle(.segmented).frame(width: 320).padding(.top, 16)
+      }.labelsHidden().pickerStyle(.segmented).frame(width: 320).padding(.top, 16)
       switch page {
       case "Devices": DevicesView(model: model)
       case "Folder Sync": FolderSyncView(model: model)
