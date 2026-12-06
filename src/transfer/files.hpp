@@ -21,6 +21,7 @@ class Source {
   public:
     std::uint64_t size{};
     explicit Source(const std::filesystem::path& path);
+    Source(int directory, const std::filesystem::path& path);
     ~Source();
     Source(const Source&) = delete;
     Source& operator=(const Source&) = delete;

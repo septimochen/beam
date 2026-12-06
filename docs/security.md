@@ -55,6 +55,13 @@ current certificate authorization model and [protocol](protocol.md) for wire val
   for integrity verification, separately from transport encryption. Report success only
   after the received size and digest are verified.
 
+The folder-sync receiver accepts relative UTF-8 paths only within an explicitly
+authorized Android tree and only from its pinned peer. It verifies a file in
+private staging before publishing it. Conditional replacement applies only when
+the current file matches the recorded SHA-256 of the previous verified version.
+A journal and retained previous version support recovery after interruption.
+Ordinary file reception still uses exclusive publication.
+
 ## Received content and secrets
 
 - Never execute received content or interpret received shell commands automatically.

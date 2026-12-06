@@ -46,7 +46,8 @@ class Session {
 
   public:
     explicit Session(const std::filesystem::path& directory, std::uint16_t port = 4269,
-                     std::chrono::milliseconds timeout = std::chrono::milliseconds(30000));
+                     std::chrono::milliseconds timeout = std::chrono::milliseconds(30000),
+                     std::shared_ptr<SyncDestination> destination = {});
     std::vector<std::string> call(Command command, const std::vector<std::string>& arguments);
 };
 } // namespace beam::android

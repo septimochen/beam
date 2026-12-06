@@ -1,9 +1,11 @@
 #pragma once
 
 #include "beam/identity.hpp"
+#include "beam/sync.hpp"
 #include "beam/transfer.hpp"
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -14,12 +16,16 @@ struct Config {
     std::uint16_t port{4269};
     bool advertise{true};
     std::chrono::milliseconds timeout{30000};
+    std::shared_ptr<SyncDestination> sync_destination{};
+    std::filesystem::path sync_staging{};
 };
 struct SendRequest {
     std::string peer;
     ContentKind kind{ContentKind::file};
     std::filesystem::path file;
     std::string content;
+    std::optional<SyncProfile> sync{};
+    bool preview{};
 };
 enum class Direction { send, receive, check };
 enum class EventKind { listening, progress, completed, failed, warning, stopped };

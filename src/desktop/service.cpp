@@ -98,7 +98,8 @@ std::vector<Event> Service::take_events() {
     return result;
 }
 void Service::send(SendRequest request) {
-    validate_request(request);
+    if (!request.sync)
+        validate_request(request);
     if (sending.exchange(true))
         throw std::logic_error("A send is already running");
     try {
@@ -107,6 +108,21 @@ void Service::send(SendRequest request) {
         sender = std::jthread([this, request = std::move(request)](std::stop_token stop) {
             try {
                 TransferOptions options;
+                options.timeout = config.timeout;
+                options.stop_token = stop;
+                options.on_progress = [this](const TransferProgress& progress) {
+                    publish({Direction::send, EventKind::progress, {}, {}, progress});
+                };
+                if (request.sync) {
+                    const auto synced =
+                        run_sync(config.state_directory, *request.sync, request.preview, options);
+                    TransferResult result;
+                    result.bytes = synced.bytes;
+                    result.folder_summary = sync_summary(synced, request.preview);
+                    publish({Direction::send, EventKind::completed, {}, std::move(result)});
+                    sending.store(false);
+                    return;
+                }
                 TrustedPeer peer;
                 {
                     IdentityStore store(config.state_directory);
@@ -118,14 +134,9 @@ void Service::send(SendRequest request) {
                     throw std::invalid_argument(
                         "Peer has no saved endpoint; update it with beam peer");
                 options.fallback_endpoints.assign(endpoints.begin() + 1, endpoints.end());
-                options.timeout = config.timeout;
                 if (endpoints.size() > 1)
                     options.connect_timeout =
                         std::min(config.timeout, std::chrono::milliseconds(3000));
-                options.stop_token = stop;
-                options.on_progress = [this](const TransferProgress& progress) {
-                    publish({Direction::send, EventKind::progress, {}, {}, progress});
-                };
                 const auto result = request.kind == ContentKind::file
                                         ? send_file(endpoints.front(), request.file,
                                                     peer.identity.tls_name, options)
@@ -250,7 +261,8 @@ void Service::receive_loop(std::stop_token stop, const std::filesystem::path& di
                     payload_started = true;
                 publish({Direction::receive, EventKind::progress, {}, {}, progress});
             };
-            const auto result = receive_content(config.port, directory, options);
+            const auto result = receive_content(config.port, directory, options,
+                                                config.sync_destination.get(), config.sync_staging);
             if (result.connectivity_check)
                 continue;
             publish({Direction::receive, EventKind::completed, {}, result});

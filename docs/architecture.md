@@ -57,6 +57,13 @@ otherwise terminate the process before a transport error reaches the caller. Thi
 process-wide signal policy belongs to the applications, not the reusable core;
 timeouts, cancellation, and authenticated peer verification still apply normally.
 
+Folder sync uses a separate authenticated protocol on the same Android receiver.
+The core scans and hashes source files and negotiates a per-file action. Android's
+destination adapter owns the persisted tree grant, verified-file publication, and
+recovery records. The adapter receives bounded requests on the native receiver
+worker. The ordinary transfer path continues to own single files and text.
+See [folder sync](folder-sync.md) for the application workflow.
+
 ## Design constraints
 
 Keep dependencies flowing downward. Protocol, transfer, discovery, and transport code

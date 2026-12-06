@@ -89,6 +89,15 @@ struct TrustFile {
         unlink(path.c_str());
     }
 };
+struct Alpns {
+    // MsQuic takes mutable buffers but does not modify their bytes.
+    char transfer[7] = "beam/4";
+    char folder[7] = "beam/5";
+    QUIC_BUFFER values[2]{{6, reinterpret_cast<std::uint8_t*>(transfer)},
+                          {6, reinterpret_cast<std::uint8_t*>(folder)}};
+    QUIC_BUFFER* data(Protocol protocol) { return values + (protocol == Protocol::folder); }
+    static std::uint32_t count(Protocol protocol) { return protocol == Protocol::both ? 2 : 1; }
+};
 struct Runtime {
     const QUIC_API_TABLE* api{};
     HQUIC registration{};
@@ -97,16 +106,15 @@ struct Runtime {
     std::unique_ptr<TrustFile> paired_trust;
     std::vector<std::array<unsigned char, 32>> pinned_fingerprints;
     bool client;
-    explicit Runtime(const TransferOptions& options, bool is_client) : client(is_client) {
+    explicit Runtime(const TransferOptions& options, bool is_client, Protocol protocol)
+        : client(is_client) {
         try {
             checked(MsQuicOpen2(&api), "open MsQuic");
             const QUIC_REGISTRATION_CONFIG registration_config{"beam",
                                                                QUIC_EXECUTION_PROFILE_LOW_LATENCY};
             checked(api->RegistrationOpen(&registration_config, &registration),
                     "open registration");
-            std::string alpn_text = "beam/4";
-            const QUIC_BUFFER alpn{static_cast<std::uint32_t>(alpn_text.size()),
-                                   reinterpret_cast<std::uint8_t*>(alpn_text.data())};
+            Alpns alpns;
             QUIC_SETTINGS settings{};
             settings.IdleTimeoutMs = static_cast<std::uint64_t>(options.timeout.count());
             settings.IsSet.IdleTimeoutMs = TRUE;
@@ -118,7 +126,8 @@ struct Runtime {
             settings.IsSet.PeerUnidiStreamCount = TRUE;
             settings.StreamRecvWindowDefault = 65536;
             settings.IsSet.StreamRecvWindowDefault = TRUE;
-            checked(api->ConfigurationOpen(registration, &alpn, 1, &settings, sizeof(settings),
+            checked(api->ConfigurationOpen(registration, alpns.data(protocol),
+                                           Alpns::count(protocol), &settings, sizeof(settings),
                                            nullptr, &configuration),
                     "open configuration");
             const auto key = options.credentials.private_key.string();
@@ -181,7 +190,8 @@ struct Runtime {
             throw;
         }
     }
-    bool verify_peer(const QUIC_CONNECTION_EVENT& event) const noexcept {
+    bool verify_peer(const QUIC_CONNECTION_EVENT& event,
+                     std::array<unsigned char, 32>& fingerprint) const noexcept {
         // MsQuic also loads system roots. Independently constrain authorization to
         // --ca, preserving all of MsQuic's normal TLS/hostname checks.
         const auto* certificate =
@@ -196,7 +206,6 @@ struct Runtime {
         if (!leaf || cursor != certificate->Buffer + certificate->Length)
             return false;
         if (!pinned_fingerprints.empty()) {
-            std::array<unsigned char, 32> fingerprint{};
             unsigned length = 0;
             if (X509_digest(leaf.get(), EVP_sha256(), fingerprint.data(), &length) != 1 ||
                 length != fingerprint.size() ||
@@ -419,9 +428,22 @@ class QuicConnection final : public Connection {
     bool connected{}, stopped{}, failed{}, accepted{}, bidi_seen{}, uni_seen{},
         authentication_failed{};
     std::uint64_t peer_error{};
+    std::array<unsigned char, 32> fingerprint{};
+    bool folder{};
+    bool folder_protocol() const noexcept override { return folder; }
+    std::string peer_fingerprint() const override {
+        if (runtime.pinned_fingerprints.empty())
+            return {};
+        std::string result;
+        for (auto byte : fingerprint) {
+            result += "0123456789abcdef"[byte >> 4U];
+            result += "0123456789abcdef"[byte & 0xfU];
+        }
+        return result;
+    }
     QUIC_STATUS failure_status{QUIC_STATUS_SUCCESS};
-    explicit QuicConnection(const TransferOptions& options, bool client)
-        : runtime(options, client), options(options) {}
+    explicit QuicConnection(const TransferOptions& options, bool client, Protocol protocol)
+        : runtime(options, client, protocol), options(options) {}
     ~QuicConnection() override {
         if (listener)
             runtime.api->ListenerClose(listener);
@@ -442,12 +464,14 @@ class QuicConnection final : public Connection {
             std::lock_guard lock(self.mutex);
             switch (event->Type) {
             case QUIC_CONNECTION_EVENT_PEER_CERTIFICATE_RECEIVED:
-                if (!self.runtime.verify_peer(*event)) {
+                if (!self.runtime.verify_peer(*event, self.fingerprint)) {
                     self.authentication_failed = true;
                     return QUIC_STATUS_BAD_CERTIFICATE;
                 }
                 break;
             case QUIC_CONNECTION_EVENT_CONNECTED:
+                self.folder = event->CONNECTED.NegotiatedAlpnLength == 6 &&
+                              std::memcmp(event->CONNECTED.NegotiatedAlpn, "beam/5", 6) == 0;
                 self.connected = true;
                 break;
             case QUIC_CONNECTION_EVENT_SHUTDOWN_INITIATED_BY_TRANSPORT:
@@ -545,6 +569,9 @@ class QuicConnection final : public Connection {
                  failure_status == QUIC_STATUS_CONNECTION_TIMEOUT))
                 throw ConnectFailure(TransferError(TransferErrorCode::transport,
                                                    "QUIC endpoint is unreachable or timed out"));
+            if (failure_status == QUIC_STATUS_ALPN_NEG_FAILURE)
+                throw TransferError(TransferErrorCode::protocol,
+                                    "Incompatible Beam protocol; check both app versions");
             checked(failure_status, "QUIC handshake/connection");
             throw TransferError(TransferErrorCode::transport, "QUIC connection closed by peer");
         }
@@ -594,9 +621,9 @@ class QuicConnection final : public Connection {
 };
 } // namespace
 std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string& server_name,
-                                    const TransferOptions& options) {
+                                    const TransferOptions& options, Protocol protocol) {
     check_cancel(options);
-    auto connection = std::make_unique<QuicConnection>(options, true);
+    auto connection = std::make_unique<QuicConnection>(options, true, protocol);
     auto& api = *connection->runtime.api;
     checked(api.ConnectionOpen(connection->runtime.registration, QuicConnection::callback,
                                connection.get(), &connection->handle),
@@ -622,9 +649,10 @@ std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string&
     }
     return connection;
 }
-std::unique_ptr<Connection> listen(std::uint16_t port, const TransferOptions& options) {
+std::unique_ptr<Connection> listen(std::uint16_t port, const TransferOptions& options,
+                                   Protocol protocol) {
     check_cancel(options);
-    auto connection = std::make_unique<QuicConnection>(options, false);
+    auto connection = std::make_unique<QuicConnection>(options, false, protocol);
     auto& api = *connection->runtime.api;
     checked(api.ListenerOpen(connection->runtime.registration, QuicConnection::listener_callback,
                              connection.get(), &connection->listener),
@@ -632,10 +660,10 @@ std::unique_ptr<Connection> listen(std::uint16_t port, const TransferOptions& op
     QUIC_ADDR address{};
     QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_UNSPEC);
     QuicAddrSetPort(&address, port);
-    std::string alpn_text = "beam/4";
-    const QUIC_BUFFER alpn{static_cast<std::uint32_t>(alpn_text.size()),
-                           reinterpret_cast<std::uint8_t*>(alpn_text.data())};
-    checked(api.ListenerStart(connection->listener, &alpn, 1, &address), "listen");
+    Alpns alpns;
+    checked(api.ListenerStart(connection->listener, alpns.data(protocol), Alpns::count(protocol),
+                              &address),
+            "listen");
     if (options.on_listening)
         options.on_listening();
     std::unique_lock lock(connection->mutex);

@@ -367,6 +367,13 @@ peer's authenticated Beam receiver with a bounded probe and no payload/file.
 see [configuration](configuration.md). Stop active workers before editing.
 Beam 0.9 requires protocol v4 on both peers; existing identity/pairing remains usable.
 
+## Folder sync
+
+**Settings → Folder sync destinations…** grants one paired device write access
+to a selected local folder. See [folder sync](folder-sync.md) for vault setup,
+previews, and recovery. Sync uses the existing foreground receiver and Stop
+control. Ordinary files continue to save to Downloads.
+
 ## Validation
 
 ```sh

@@ -3,8 +3,9 @@
 
 namespace beam::android {
 Session::Session(const std::filesystem::path& directory, std::uint16_t port,
-                 std::chrono::milliseconds timeout)
-    : state(directory), service({directory, port, false, timeout})
+                 std::chrono::milliseconds timeout, std::shared_ptr<SyncDestination> destination)
+    : state(directory), service({directory, port, false, timeout, std::move(destination),
+                                 directory.parent_path() / "sync-incoming"})
 #ifdef BEAM_HAS_PAIRING
       ,
       transfer_port(port)
@@ -176,15 +177,19 @@ std::vector<std::string> Session::call(Command command, const std::vector<std::s
     case Command::events: {
         std::vector<std::string> result;
         for (const auto& event : service.take_events()) {
-            result.insert(
-                result.end(),
-                {std::to_string(static_cast<int>(event.direction)),
-                 std::to_string(static_cast<int>(event.kind)), event.message, event.result.filename,
-                 std::to_string(event.result.bytes),
-                 std::to_string(static_cast<int>(event.progress.stage)),
-                 std::to_string(event.progress.bytes), std::to_string(event.progress.total),
-                 std::to_string(event.progress.bytes_per_second),
-                 std::to_string(static_cast<unsigned>(event.result.kind)), event.result.text});
+            result.insert(result.end(),
+                          {std::to_string(static_cast<int>(event.direction)),
+                           std::to_string(static_cast<int>(event.kind)), event.message,
+                           event.result.filename, std::to_string(event.result.bytes),
+                           std::to_string(static_cast<int>(event.progress.stage)),
+                           std::to_string(event.progress.bytes),
+                           std::to_string(event.progress.total),
+                           std::to_string(event.progress.bytes_per_second),
+                           event.result.folder_summary.empty()
+                               ? std::to_string(static_cast<unsigned>(event.result.kind))
+                               : "folder",
+                           event.result.folder_summary.empty() ? event.result.text
+                                                               : event.result.folder_summary});
         }
         return result;
     }

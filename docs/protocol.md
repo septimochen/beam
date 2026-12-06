@@ -110,3 +110,29 @@ completion exchange can leave a fully verified file with a failed sender result;
 never overwrite it. Cancellation after publication does not delete that file. No resume,
 concurrency, arbitrary MIME types, Unicode filenames, or persistent connection reuse
 is part of v4. This is an evolving protocol, not a promised stable ABI.
+
+## Folder sync protocol v5
+
+Folder sync negotiates `beam/5` with pinned TLS on both ends. A folder-capable
+Android listener offers both `beam/4` and `beam/5`. A v5 connection uses one
+sender-opened bidirectional stream. Integers are unsigned and big-endian.
+An encoded string is its byte length (u64) followed by the UTF-8 bytes.
+
+1. The sender sends a mode byte (0 apply, 1 preview) and a destination name
+   (1–63 bytes). The receiver checks the authenticated peer against the
+   configured target and responds with ready (byte 1).
+2. The sender sends a u64 entry count, then each source-relative path,
+   file size (u64), and SHA-256 (32 bytes). The receiver validates the entire
+   manifest before files are processed. Paths are bounded to 1,024 bytes, 64
+   components, and 255 bytes per component. Entries with ambiguous path names,
+   unsafe components, or file/directory collisions are rejected. A manifest is
+   limited to 50,000 entries and 16 MiB including metadata.
+3. In manifest order, the receiver sends a decision byte (1 create, 2 update,
+   3 unchanged, 4 conflict). For apply with decision 1 or 2, the sender sends
+   exactly the advertised size in raw bytes and a completion marker (byte 2).
+   The receiver computes the SHA-256 on bounded buffers before publishing and
+   responds with the original decision on success or 4 if the target changed.
+4. The sender finishes its direction, then the receiver requires that EOF
+   before finishing its direction. The sender requires EOF. Errors abort with
+   the existing bounded application error codes. A retry compares current
+   contents, including files committed before an interrupted completion exchange.

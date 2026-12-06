@@ -46,6 +46,7 @@ class TransferService : Service() {
   private val binder = LocalBinder()
   private val main = Handler(Looper.getMainLooper())
   private val executor = Executors.newSingleThreadExecutor()
+  internal val folderSync by lazy { FolderSync(applicationContext) }
   private val downloads = Executors.newSingleThreadExecutor()
   private val saving = mutableSetOf<String>()
   private var receiveActive = false
@@ -139,8 +140,26 @@ class TransferService : Service() {
       // Older releases persisted a completion banner as a setting.
       settings.edit { remove("lastReceivedFile") }
       validateSettings(receiveFolder, port, timeoutSeconds)
+      val syncStaging = File(filesDir, "sync-incoming")
+      check(syncStaging.deleteRecursively() && syncStaging.mkdirs()) {
+        "Cannot prepare folder sync staging"
+      }
       session =
-        NativeSession(File(filesDir.canonicalFile, "identity").path, port, timeoutSeconds * 1000)
+        NativeSession(
+          File(filesDir.canonicalFile, "identity").path,
+          port,
+          timeoutSeconds * 1000,
+          folderSync,
+        )
+      executor.execute {
+        val errors = runCatching {
+          folderSync.recoverOnLaunch()
+        }
+          .getOrElse {
+            listOf(it.message ?: "Folder sync recovery failed")
+          }
+        if (errors.isNotEmpty()) main.post { if (!destroyed) report(errors.first()) }
+      }
       inbox.mkdirs()
       hasUnsavedFiles = pendingDownloads().isNotEmpty()
       File(filesDir, "outbox").apply {
@@ -155,6 +174,18 @@ class TransferService : Service() {
 
   internal fun call(command: Int, vararg arguments: String): List<String> =
     checkNotNull(session) { status }.call(command, *arguments)
+
+  internal fun editSync(action: FolderSync.() -> String) {
+    executor.execute {
+      val message = runCatching {
+        folderSync.action()
+      }
+        .getOrElse {
+          it.message ?: "Folder sync settings failed"
+        }
+      main.post { if (!destroyed) report(message) }
+    }
+  }
 
   internal fun report(message: String) {
     status = message
@@ -337,7 +368,9 @@ class TransferService : Service() {
 
   private fun validateSettings(folder: String, port: Int, timeout: Int) {
     Selection.filename(folder)
-    require(folder != "identity" && folder != "outbox") { "Choose a separate receive folder" }
+    require(folder !in listOf("identity", "outbox", "sync-incoming")) {
+      "Choose a separate receive folder"
+    }
     require(port in 1..65535 && timeout in 1..86400) { "Invalid port or timeout" }
   }
 
@@ -353,7 +386,7 @@ class TransferService : Service() {
     val destination = File(filesDir, folder)
     check(destination.isDirectory || destination.mkdir()) { "Cannot create receive folder" }
     val replacement =
-      NativeSession(File(filesDir.canonicalFile, "identity").path, port, timeout * 1000)
+      NativeSession(File(filesDir.canonicalFile, "identity").path, port, timeout * 1000, folderSync)
     if (
       !getSharedPreferences("settings", MODE_PRIVATE)
         .edit()
@@ -544,7 +577,9 @@ class TransferService : Service() {
                       "${humanSize(event[6].toDouble())} / ${humanSize(event[7].toDouble())} · ${humanSize(event[8].toDouble())}/s"
                   }
                   "2" ->
-                    "Verified ${if (event[0] == "0") "sent" else "received"}: ${event[3]} (${humanSize(event[4].toDouble())})"
+                    if (event[9] == "folder") event[10].lineSequence().first()
+                    else
+                      "Verified ${if (event[0] == "0") "sent" else "received"}: ${event[3]} (${humanSize(event[4].toDouble())})"
                   "3",
                   "4" -> event[2]
                   "5" -> if (status == "Stopping receiver…") "Receiver stopped" else status
@@ -557,7 +592,7 @@ class TransferService : Service() {
                   if (event[9] == "2") {
                     receivedText = event[10]
                     receivedNotification(true, text = true)
-                  } else saveReceivedFile(event[3])
+                  } else if (event[9] != "folder") saveReceivedFile(event[3])
                 }
               }
               if (event[0] == "1" && event[1] in listOf("3", "4", "5")) {
@@ -603,9 +638,10 @@ class TransferService : Service() {
     listener = null
     main.removeCallbacksAndMessages(null)
     cancelSend()
+    executor.shutdownNow()
     session?.close() // Cancels and joins both native workers before deleting their mailbox.
     session = null
-    executor.shutdownNow()
+    folderSync.close()
     downloads.shutdownNow()
     cleanupStaged()
     super.onDestroy()

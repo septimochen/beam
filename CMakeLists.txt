@@ -46,7 +46,7 @@ if(BEAM_ENABLE_QUIC)
     find_package(Threads REQUIRED)
     include(cmake/FindMsQuic.cmake)
     target_sources(beam-core PRIVATE src/core/identity.cpp src/core/routing.cpp src/core/transfer.cpp src/core/errors.cpp src/protocol/codec.cpp
-        src/transfer/files.cpp src/transfer/content.cpp src/transport/msquic.cpp)
+        src/transfer/files.cpp src/transfer/content.cpp src/transfer/sync.cpp src/transport/msquic.cpp)
     target_include_directories(beam-core PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_include_directories(beam-core SYSTEM PRIVATE "${MSQUIC_INCLUDE_DIR}")
     target_link_libraries(beam-core PRIVATE OpenSSL::Crypto Threads::Threads "${MSQUIC_LIBRARY}")

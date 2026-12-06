@@ -16,4 +16,6 @@
     <key>NSLocalNetworkUsageDescription</key><string>Beam connects to your paired devices and advertises its receiver while the app is running.</string>
     <key>NSDownloadsFolderUsageDescription</key><string>Beam saves files received from your paired devices in Downloads when no other receive folder is selected.</string>
     <key>NSBonjourServices</key><array><string>_beam._udp</string></array>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Beam reads folders you choose to sync to a paired device.</string>
 </dict></plist>

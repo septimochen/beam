@@ -8,9 +8,14 @@ struct BeamView: View {
     VStack(spacing: 0) {
       Picker("Workspace", selection: $page) {
         Text("Share").tag("Share")
+        Text("Folder Sync").tag("Folder Sync")
         Text("Devices").tag("Devices")
-      }.pickerStyle(.segmented).frame(width: 240).padding(.top, 16)
-      if page == "Devices" { DevicesView(model: model) } else { shareView }
+      }.pickerStyle(.segmented).frame(width: 320).padding(.top, 16)
+      switch page {
+      case "Devices": DevicesView(model: model)
+      case "Folder Sync": FolderSyncView(model: model)
+      default: shareView
+      }
     }.frame(minWidth: 680, minHeight: 640)
       .sheet(isPresented: $model.showPairing, onDismiss: model.closePairing) {
         PairingView(model: model)

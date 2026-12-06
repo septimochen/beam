@@ -181,6 +181,10 @@ authentication. `--endpoint` overrides both for one transfer. Tailscale IPs work
 as ordinary endpoints; obtain them separately because LAN discovery uses mDNS.
 See [pairing](docs/pairing.md) for storage compatibility and trust.
 
+To copy an Obsidian vault or another folder from Mac to Android, set up a
+[folder sync profile](docs/folder-sync.md). Beam supports previews, include and
+exclude rules, and on-demand updates that preserve Android edits.
+
 - Use `beam peers` to list trusted devices and `beam unpair NAME` to remove one.
   Restart a running receiver after removal to apply the change.
 - Add `--endpoint IP:PORT` to `send`, `text`, or `check` to use an address for just that transfer.

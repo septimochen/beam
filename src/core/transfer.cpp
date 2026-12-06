@@ -3,6 +3,7 @@
 #include "beam/routing.hpp"
 #include "protocol/codec.hpp"
 #include "transfer/files.hpp"
+#include "transfer/sync.hpp"
 #include "transport/transport.hpp"
 #include <array>
 #include <charconv>
@@ -53,9 +54,11 @@ void validate_options(const TransferOptions& options) {
         throw std::invalid_argument("CA credentials cannot be combined with paired credentials");
     transport::check_cancel(options);
 }
-std::unique_ptr<transport::Connection> connect_for_transfer(const Endpoint& endpoint,
-                                                            const std::string& server_name,
-                                                            const TransferOptions& options) {
+} // namespace
+std::unique_ptr<transport::Connection> transport::connect_routed(const Endpoint& endpoint,
+                                                                 const std::string& server_name,
+                                                                 const TransferOptions& options,
+                                                                 Protocol protocol) {
     std::vector<Endpoint> candidates{numeric_endpoint(endpoint_string(endpoint))};
     for (const auto& fallback : options.fallback_endpoints) {
         const auto normalized = numeric_endpoint(endpoint_string(fallback));
@@ -70,7 +73,7 @@ std::unique_ptr<transport::Connection> connect_for_transfer(const Endpoint& endp
             options.on_connecting(candidates[index]);
         transport::check_cancel(options);
         try {
-            return transport::connect(candidates[index], server_name, options);
+            return transport::connect(candidates[index], server_name, options, protocol);
         } catch (const transport::ConnectFailure&) {
             if (index + 1 == candidates.size())
                 throw;
@@ -78,6 +81,7 @@ std::unique_ptr<transport::Connection> connect_for_transfer(const Endpoint& endp
     }
     throw std::logic_error("missing transfer endpoint");
 }
+namespace {
 void progress(const TransferOptions& options, TransferStage stage, const std::string& filename,
               std::uint64_t bytes, std::uint64_t total, double speed = 0) {
     transport::check_cancel(options);
@@ -92,7 +96,7 @@ TransferResult send_offer(const Endpoint& endpoint, const std::string& server_na
     const auto filename = offer.kind == ContentKind::file ? offer.text : "text";
     std::array<std::byte, 65536> buffer{};
     progress(options, TransferStage::connecting, filename, 0, offer.size);
-    auto connection = connect_for_transfer(endpoint, server_name, options);
+    auto connection = transport::connect_routed(endpoint, server_name, options);
     // Keep streams alive through the catch so the application error reaches the
     // peer before stream teardown. The connection always outlives both streams.
     std::unique_ptr<transport::Stream> control, payload;
@@ -209,7 +213,9 @@ TransferResult send_memory(const Endpoint& endpoint, std::string_view content, C
     });
 }
 TransferResult receive(std::uint16_t port, const std::filesystem::path& directory,
-                       const TransferOptions& options, bool file_only) {
+                       const TransferOptions& options, bool file_only,
+                       SyncDestination* sync_destination,
+                       const std::filesystem::path& sync_staging) {
     validate_options(options);
     if (!port)
         throw std::invalid_argument("listen port must be between 1 and 65535");
@@ -217,7 +223,18 @@ TransferResult receive(std::uint16_t port, const std::filesystem::path& director
     if (!directory.empty())
         output = std::make_unique<transfer::ReceiveDirectory>(directory);
     progress(options, TransferStage::waiting, {}, 0, 0);
-    auto connection = transport::listen(port, options);
+    const auto protocol =
+        sync_destination ? transport::Protocol::both : transport::Protocol::transfer;
+    auto connection = transport::listen(port, options, protocol);
+    if (connection->folder_protocol()) {
+        bool preview = false;
+        const auto synced =
+            sync::receive(*connection, sync_staging, *sync_destination, options, preview);
+        TransferResult result;
+        result.bytes = synced.bytes;
+        result.folder_summary = sync_summary(synced, preview);
+        return result;
+    }
     std::unique_ptr<transport::Stream> control, payload;
     protocol::Message offer{};
     bool accepted = false;
@@ -334,7 +351,7 @@ void check_connectivity(const Endpoint& endpoint, const std::string& server_name
     validate_options(options);
     if (!endpoint.port || server_name.empty())
         throw std::invalid_argument("peer port and TLS server name are required");
-    auto connection = connect_for_transfer(endpoint, server_name, options);
+    auto connection = transport::connect_routed(endpoint, server_name, options);
     try {
         const auto id = transfer::random_id();
         auto control = connection->open(false);
@@ -353,11 +370,12 @@ void check_connectivity(const Endpoint& endpoint, const std::string& server_name
     }
 }
 TransferResult receive_content(std::uint16_t port, const std::filesystem::path& directory,
-                               const TransferOptions& options) {
-    return receive(port, directory, options, false);
+                               const TransferOptions& options, SyncDestination* sync,
+                               const std::filesystem::path& sync_staging) {
+    return receive(port, directory, options, false, sync, sync_staging);
 }
 TransferResult receive_file(std::uint16_t port, const std::filesystem::path& directory,
                             const TransferOptions& options) {
-    return receive(port, directory, options, true);
+    return receive(port, directory, options, true, nullptr, {});
 }
 } // namespace beam

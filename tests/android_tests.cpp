@@ -1,6 +1,9 @@
 #include "android/session.hpp"
+#include "beam/sync.hpp"
+#include "transfer/sync.hpp"
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -71,6 +74,181 @@ void idle(Session& session) {
 std::string read(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(input), {}};
+}
+class FolderTarget final : public beam::SyncDestination {
+    using Digest = decltype(beam::SyncEntry::digest);
+
+  public:
+    std::string authorized;
+    std::map<std::string, Digest> baseline;
+    std::map<std::string, Digest> hashes;
+    std::map<std::string, std::string> files;
+    bool collision_on_publish{};
+    std::string interrupt_path;
+    void begin(std::string_view name, std::string_view peer, bool, std::stop_token) override {
+        if (name != "vault" || peer != authorized)
+            throw beam::TransferError(beam::TransferErrorCode::rejected, "Unknown target");
+    }
+    void validate_path(std::string_view path) override {
+        require(beam::sync::valid_path(path), "Invalid folder path");
+    }
+    beam::SyncAction inspect(const beam::SyncEntry& entry, bool preview) override {
+        using beam::SyncAction;
+        const auto current = hashes.find(entry.path);
+        const auto previous = baseline.find(entry.path);
+        if (current != hashes.end() && current->second == entry.digest) {
+            if (!preview)
+                baseline[entry.path] = entry.digest;
+            return SyncAction::unchanged;
+        }
+        if (current == hashes.end() && previous == baseline.end())
+            return SyncAction::create;
+        if (current != hashes.end() && previous != baseline.end() &&
+            current->second == previous->second)
+            return SyncAction::update;
+        return SyncAction::conflict;
+    }
+    bool publish(const beam::SyncEntry& entry, beam::SyncAction,
+                 const std::filesystem::path& verified, std::stop_token) override {
+        if (entry.path == interrupt_path)
+            throw beam::TransferError(beam::TransferErrorCode::cancelled, "Interrupted test run");
+        if (collision_on_publish)
+            return false;
+        files[entry.path] = read(verified);
+        hashes[entry.path] = entry.digest;
+        baseline[entry.path] = entry.digest;
+        return true;
+    }
+};
+
+void folder_tests() {
+    using beam::sync::glob_matches;
+    using beam::sync::valid_path;
+    require(glob_matches("**/*.md", "note.md") && glob_matches("**/*.md", "docs/é/note.md") &&
+                !glob_matches("*.md", "docs/note.md") && glob_matches("docs/", "docs") &&
+                glob_matches("docs/", "docs/notes/a.md") && !glob_matches("docs/", "docsa.md"),
+            "Invalid folder glob matching");
+    require(valid_path("nested/空间/é.md") && !valid_path("../escape") &&
+                !valid_path("/absolute") && !valid_path("dir//filename") &&
+                !valid_path("space/dir/..") && !valid_path("dir/.beam-sync-file"),
+            "Invalid folder path checking");
+
+    const Temporary fixture;
+    const auto udp = port();
+    const auto destination = std::make_shared<FolderTarget>();
+    const auto receiver_state = fixture.root / "phone";
+    const auto sender_state = fixture.root / "mac";
+    Session phone(receiver_state, udp, std::chrono::seconds(4), destination), mac(sender_state);
+    const auto phone_id = phone.call(Command::identity, {});
+    const auto mac_id = mac.call(Command::identity, {});
+    destination->authorized = mac_id[0];
+    const auto phone_cert = fixture.root / "phone.pem", mac_cert = fixture.root / "mac.pem";
+    std::ofstream(phone_cert) << phone_id[2];
+    std::ofstream(mac_cert) << mac_id[2];
+    mac.call(Command::pair,
+             {"phone", phone_cert.string(), phone_id[0], "127.0.0.1:" + std::to_string(udp)});
+    phone.call(Command::pair, {"mac", mac_cert.string(), mac_id[0], ""});
+    const auto source = fixture.root / "Test Vault";
+    const auto inbox = fixture.root / "inbox";
+    const auto staging = fixture.root / "sync-incoming";
+    std::filesystem::create_directories(source / "nested");
+    std::filesystem::create_directories(source / ".obsidian");
+    std::filesystem::create_directory(inbox);
+    std::filesystem::create_directory(staging);
+    std::ofstream(source / "root.md") << "hello";
+    std::ofstream(source / "nested" / "note.md") << "nested";
+    std::ofstream(source / ".obsidian" / "settings.md") << "excluded";
+    std::ofstream(source / "attachment.pdf") << "not on allowlist";
+    std::filesystem::create_symlink(source / "root.md", source / "link.md");
+    const beam::SyncProfile profile{source, "phone", "vault", {"**/*.md"}, {".obsidian/"}};
+    {
+        beam::IdentityStore store(sender_state);
+        store.save_sync_profile("notes", profile);
+        const auto saved = store.sync_profile("notes");
+        require(store.sync_profiles() == std::vector<std::string>{"notes"} &&
+                    saved.source == source && saved.include == profile.include &&
+                    saved.exclude == profile.exclude,
+                "Shared folder profile did not round-trip");
+    }
+    const auto transfer = [&](bool preview) {
+        phone.call(Command::receive, {inbox.string()});
+        await(phone, 1, 0);
+        beam::TransferOptions options;
+        options.timeout = std::chrono::seconds(4);
+        const auto result = beam::run_sync(sender_state, profile, preview, options);
+        require(await(phone, 1, 2)[9] == "folder", "Receive did not report folder completion");
+        phone.call(Command::stop, {});
+        idle(phone);
+        phone.call(Command::events, {});
+        require(std::filesystem::is_empty(staging), "Folder staging was not cleaned");
+        return result;
+    };
+    const auto preview = transfer(true);
+    require(preview.created == 2 && preview.bytes == 0 && destination->files.empty(),
+            "Preview wrote files or ignored incorrect paths");
+    require(transfer(false).created == 2 && destination->files.at("nested/note.md") == "nested" &&
+                destination->files.at("root.md") == "hello",
+            "First folder sync lost content or hierarchy");
+    const auto unchanged = transfer(false);
+    require(unchanged.unchanged == 2 && unchanged.bytes == 0, "Identical files were resent");
+    std::ofstream(source / "root.md") << "updated";
+    const auto update = transfer(false);
+    require(update.updated == 1 && update.bytes == 7 &&
+                destination->files.at("root.md") == "updated",
+            "Changed file was not incrementally updated");
+    destination->hashes["nested/note.md"] = {};
+    destination->files["nested/note.md"] = "Android edit";
+    std::filesystem::remove(source / "root.md");
+    std::ofstream(source / "new.md") << "new";
+    destination->collision_on_publish = true;
+    const auto raced = transfer(false);
+    require(raced.conflicts == 2 && !destination->files.contains("new.md"),
+            "A conflict during publication was treated as success");
+    destination->collision_on_publish = false;
+    const auto retry = transfer(false);
+    require(retry.created == 1 && retry.conflicts == 1 &&
+                destination->files.at("nested/note.md") == "Android edit" &&
+                destination->files.at("root.md") == "updated",
+            "Folder retry lost an Android edit or removed a file");
+    destination->hashes.erase("new.md");
+    destination->files.erase("new.md");
+    require(transfer(false).conflicts == 2 && !destination->files.contains("new.md"),
+            "Locally deleted file was recreated");
+
+    std::ofstream(source / "a-first.md") << "this file finishes";
+    std::ofstream(source / "b-interrupted.md") << "this file needs retry";
+    destination->interrupt_path = "b-interrupted.md";
+    phone.call(Command::receive, {inbox.string()});
+    await(phone, 1, 0);
+    rejects([&] { beam::run_sync(sender_state, profile, false, {}); });
+    phone.call(Command::stop, {});
+    idle(phone);
+    phone.call(Command::events, {});
+    require(destination->files.contains("a-first.md") &&
+                !destination->files.contains("b-interrupted.md") &&
+                std::filesystem::is_empty(staging),
+            "Interrupted sync lost verified work or retained staging");
+    destination->interrupt_path.clear();
+    const auto resumed = transfer(false);
+    require(resumed.created == 1 && resumed.unchanged == 1 &&
+                destination->files.at("b-interrupted.md") == "this file needs retry",
+            "Re-running after interruption resent already-verified files");
+
+    phone.call(Command::receive, {inbox.string()});
+    await(phone, 1, 0);
+    auto wrong_target = profile;
+    wrong_target.target = "other";
+    rejects([&] { beam::run_sync(sender_state, wrong_target, false, {}); });
+    phone.call(Command::stop, {});
+    idle(phone);
+    phone.call(Command::events, {});
+    phone.call(Command::receive, {inbox.string()});
+    await(phone, 1, 0);
+    mac.call(Command::send, {"phone", "text", "", "legacy transfer"});
+    const auto legacy = await(phone, 1, 2);
+    require(legacy[9] == "2" && legacy[10] == "legacy transfer",
+            "The dual-protocol listener lost v4 compatibility");
+    await(mac, 0, 2);
 }
 void tests() {
     Temporary fixture;
@@ -148,6 +326,7 @@ void tests() {
 int main() {
     try {
         tests();
+        folder_tests();
         std::cout << "Android session tests passed\n";
         return 0;
     } catch (const std::exception& error) {

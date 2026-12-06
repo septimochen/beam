@@ -1,5 +1,6 @@
 #include "beam/identity.hpp"
 #include "beam/routing.hpp"
+#include "beam/sync.hpp"
 #include "transfer/storage.hpp"
 #include <openssl/pem.h>
 #include <openssl/rand.h>
@@ -14,7 +15,9 @@
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
+#include <iomanip>
 #include <set>
+#include <sstream>
 #include <sys/file.h> // NOLINT(misc-include-cleaner): declares flock on macOS and Linux.
 #include <sys/stat.h>
 #include <unistd.h>
@@ -383,7 +386,7 @@ struct IdentityStore::Impl {
             throw;
         }
     }
-    std::vector<std::string> device_files() const {
+    std::vector<std::string> records(std::string_view suffix) const {
         File cursor(openat(root.descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         const int scan = dup(cursor.descriptor);
         checked(scan >= 0, "scan devices failed");
@@ -402,15 +405,17 @@ struct IdentityStore::Impl {
                 break;
             }
             const std::string name(entry->d_name);
-            if (!name.ends_with(".peer"))
+            if (!name.ends_with(suffix))
                 continue;
-            checked(is_peer_name(name.substr(0, name.size() - 5)) && result.size() < 256,
+            checked(is_peer_name(name.substr(0, name.size() - suffix.size())) &&
+                        result.size() < 256,
                     "invalid device file in store");
             static_cast<void>(read(name));
             result.push_back(name);
         }
         return result;
     }
+    std::vector<std::string> device_files() const { return records(".peer"); }
     void recover_devices() const {
         if (!exists("devices.transaction"))
             return;
@@ -799,5 +804,68 @@ void IdentityStore::forget_incomplete_pairing() {
     // Explicitly discards the journal. Committed peers remain visible in the
     // normal peer list and require the existing explicit unpair action.
     finish_pairing();
+}
+namespace {
+void validate_sync_profile(const std::string& name, const SyncProfile& profile) {
+    if (!is_peer_name(name) || !is_peer_name(profile.peer) || !is_peer_name(profile.target) ||
+        !profile.source.is_absolute())
+        throw std::invalid_argument(
+            "Folder sync needs a profile name, absolute source, peer and target");
+    const auto check = [](std::string_view value, std::size_t limit) {
+        if (value.empty() || value.size() > limit || value.find_first_of("\r\n\t") != value.npos ||
+            value.find('\0') != value.npos)
+            throw std::invalid_argument("Invalid folder sync path or filter");
+    };
+    check(profile.source.string(), 4096);
+    if (profile.include.size() + profile.exclude.size() > 64)
+        throw std::invalid_argument("Folder sync supports at most 64 filters");
+    for (const auto* patterns : {&profile.include, &profile.exclude})
+        for (const auto& pattern : *patterns) {
+            check(pattern, 512);
+            if (pattern.starts_with('/'))
+                throw std::invalid_argument("Folder sync filters must be source-relative");
+        }
+}
+} // namespace
+void IdentityStore::save_sync_profile(const std::string& name, const SyncProfile& profile) {
+    validate_sync_profile(name, profile);
+    static_cast<void>(peer(profile.peer));
+    const auto file = name + ".sync";
+    if (!implementation->exists(file) && sync_profiles().size() >= 64)
+        throw std::runtime_error("Folder sync supports at most 64 saved profiles");
+    std::ostringstream record;
+    record << "beam-sync-v1\n"
+           << std::quoted(profile.source.string()) << ' ' << profile.peer << ' ' << profile.target
+           << '\n';
+    for (const auto& pattern : profile.include)
+        record << "+ " << std::quoted(pattern) << '\n';
+    for (const auto& pattern : profile.exclude)
+        record << "- " << std::quoted(pattern) << '\n';
+    implementation->write(file, record.str(), true);
+}
+SyncProfile IdentityStore::sync_profile(const std::string& name) const {
+    if (!is_peer_name(name))
+        throw std::invalid_argument("Invalid folder sync profile name");
+    std::istringstream record(implementation->read(name + ".sync"));
+    std::string version, path, pattern;
+    SyncProfile profile;
+    if (!(record >> version >> std::quoted(path) >> profile.peer >> profile.target) ||
+        version != "beam-sync-v1")
+        throw std::runtime_error("Invalid folder sync profile");
+    profile.source = std::move(path);
+    for (char rule; record >> rule;) {
+        if ((rule != '+' && rule != '-') || !(record >> std::quoted(pattern)))
+            throw std::runtime_error("Invalid folder sync profile filter");
+        (rule == '+' ? profile.include : profile.exclude).push_back(pattern);
+    }
+    validate_sync_profile(name, profile);
+    return profile;
+}
+std::vector<std::string> IdentityStore::sync_profiles() const {
+    auto result = implementation->records(".sync");
+    for (auto& name : result)
+        name.resize(name.size() - 5);
+    std::sort(result.begin(), result.end());
+    return result;
 }
 } // namespace beam

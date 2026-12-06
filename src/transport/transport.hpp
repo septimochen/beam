@@ -15,11 +15,14 @@ class Stream {
     virtual std::size_t read(std::span<std::byte> bytes) = 0;
     virtual void finish() = 0;
 };
+enum class Protocol { transfer, folder, both };
 class Connection {
   public:
     virtual ~Connection() = default;
     virtual std::unique_ptr<Stream> open(bool unidirectional) = 0;
     virtual std::unique_ptr<Stream> accept(bool unidirectional) = 0;
+    virtual bool folder_protocol() const noexcept = 0;
+    virtual std::string peer_fingerprint() const = 0;
     virtual void abort(TransferErrorCode code) noexcept = 0;
 };
 // Only a transport backend can mark a failure as safe to try at another address.
@@ -58,7 +61,12 @@ void wait_for_operation(std::condition_variable& changed, std::unique_lock<std::
     }
 }
 std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string& server_name,
-                                    const TransferOptions& options);
-std::unique_ptr<Connection> listen(std::uint16_t port, const TransferOptions& options);
+                                    const TransferOptions& options,
+                                    Protocol protocol = Protocol::transfer);
+std::unique_ptr<Connection> connect_routed(const Endpoint& endpoint, const std::string& server_name,
+                                           const TransferOptions& options,
+                                           Protocol protocol = Protocol::transfer);
+std::unique_ptr<Connection> listen(std::uint16_t port, const TransferOptions& options,
+                                   Protocol protocol = Protocol::transfer);
 void read_exact(Stream& stream, std::span<std::byte> bytes);
 } // namespace beam::transport

@@ -3,3 +3,7 @@
 -keep class org.beam.android.Native {
     native <methods>;
 }
+
+-keepclassmembers class org.beam.android.FolderSync {
+    byte[] dispatch(int, byte[][], long);
+}

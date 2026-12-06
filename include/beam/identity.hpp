@@ -1,5 +1,6 @@
 #pragma once
 
+#include "beam/sync.hpp"
 #include "beam/transfer.hpp"
 #include <memory>
 #include <optional>
@@ -70,5 +71,8 @@ class IdentityStore {
     // Empty name authorizes all currently paired peers (receiver); a sender
     // authorizes exactly one peer. An empty trust set always fails closed.
     [[nodiscard]] Credentials credentials(const std::string& name = {}) const;
+    void save_sync_profile(const std::string& name, const SyncProfile& profile);
+    [[nodiscard]] SyncProfile sync_profile(const std::string& name) const;
+    [[nodiscard]] std::vector<std::string> sync_profiles() const;
 };
 } // namespace beam

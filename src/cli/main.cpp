@@ -12,6 +12,7 @@
 #ifdef BEAM_HAS_QUIC
 #include "beam/identity.hpp"
 #include "beam/routing.hpp"
+#include "beam/sync.hpp"
 #include "beam/transfer.hpp"
 #include <unistd.h>
 #endif
@@ -56,6 +57,10 @@ void print_help() {
            "  beam check PEER [--endpoint IP:PORT] [--state-dir DIR] [--timeout SECONDS]\n"
            "  beam receive [--output DIR] [--listen PORT] [--state-dir DIR] [--name NAME] "
            "[--no-discovery] [--once]\n"
+           "  beam sync set NAME --source DIR --peer PEER --target TARGET "
+           "[--include GLOB] [--exclude GLOB] [--state-dir DIR]\n"
+           "  beam sync run NAME [--dry-run] [--timeout SECONDS] [--state-dir DIR]\n"
+           "  beam sync list [--state-dir DIR]\n"
            "  beam devices [--timeout SECONDS]\n"
            "  beam receive --listen PORT [--output DIR] --cert PEM --key PEM --ca PEM "
            "[--timeout SECONDS] [--no-progress] [--name NAME] [--no-discovery] [--once]\n"
@@ -74,7 +79,8 @@ void print_help() {
            "Progress goes to stderr; --no-progress disables it. Ctrl-C cancels cleanly.\n"
            "Receivers advertise on LAN; --no-discovery disables this. Discovery is not trust.\n"
            "Transfer waits default to 30 seconds; --once also bounds the peer wait.\n"
-           "Existing files are never overwritten.\n";
+           "Ordinary file transfers preserve existing files. Folder sync applies verified "
+           "updates.\n";
 }
 #if defined(BEAM_HAS_QUIC) || defined(BEAM_HAS_DISCOVERY)
 volatile std::sig_atomic_t interrupted = 0;
@@ -466,6 +472,64 @@ int identity_command(int argc, char** argv) {
     }
     return 0;
 }
+int sync_command(int argc, char** argv) {
+    const std::string_view operation = argc > 2 ? argv[2] : "";
+    const bool setup = operation == "set", run = operation == "run", list = operation == "list";
+    if ((!setup && !run && !list) || (!list && argc < 4))
+        throw std::invalid_argument("Use beam sync set NAME, sync run NAME, or sync list");
+    auto state = beam::default_state_directory();
+    beam::SyncProfile profile;
+    beam::TransferOptions options;
+    bool preview = false;
+    for (int index = list ? 3 : 4; index < argc; ++index) {
+        const std::string_view flag(argv[index]);
+        if (run && flag == "--dry-run") {
+            preview = true;
+            continue;
+        }
+        if (++index == argc)
+            throw std::invalid_argument("Missing value for " + std::string(flag));
+        const std::string value(argv[index]);
+        if (flag == "--state-dir")
+            state = value;
+        else if (setup && flag == "--source")
+            profile.source = value;
+        else if (setup && flag == "--peer")
+            profile.peer = value;
+        else if (setup && flag == "--target")
+            profile.target = value;
+        else if (setup && flag == "--include")
+            profile.include.push_back(value);
+        else if (setup && flag == "--exclude")
+            profile.exclude.push_back(value);
+        else if (run && flag == "--timeout") {
+            unsigned seconds = 0;
+            const auto end = value.data() + value.size();
+            const auto parsed = std::from_chars(value.data(), end, seconds);
+            if (parsed.ec != std::errc{} || parsed.ptr != end || !seconds || seconds > 86400)
+                throw std::invalid_argument("Timeout must be 1 to 86400 seconds");
+            options.timeout = std::chrono::seconds(seconds);
+        } else {
+            throw std::invalid_argument("Unknown sync option: " + std::string(flag));
+        }
+    }
+    if (list) {
+        for (const auto& name : beam::IdentityStore(state).sync_profiles())
+            std::cout << name << '\n';
+        return 0;
+    }
+    if (setup) {
+        beam::IdentityStore(state).save_sync_profile(argv[3], profile);
+        std::cout << "Saved folder sync profile " << argv[3] << '\n';
+        return 0;
+    }
+    profile = beam::IdentityStore(state).sync_profile(argv[3]);
+    const InterruptGuard interrupt;
+    options.should_cancel = [] { return interrupted != 0; };
+    const auto result = beam::run_sync(state, profile, preview, options);
+    std::cout << beam::sync_summary(result, preview) << '\n';
+    return result.conflicts ? 1 : 0;
+}
 int transfer_command(int argc, char** argv, bool receive) {
 #ifdef __APPLE__
     // MsQuic's Darwin UDP sends can raise SIGPIPE. Report the bounded transport
@@ -803,6 +867,13 @@ int main(int argc, char** argv) {
             return pairing_command(argc, argv);
 #else
             throw std::runtime_error("Network pairing is disabled in this build");
+#endif
+        }
+        if (command == "sync") {
+#ifdef BEAM_HAS_QUIC
+            return sync_command(argc, argv);
+#else
+            throw std::runtime_error("Folder sync requires a QUIC build");
 #endif
         }
         if (command == "send" || command == "receive" || command == "text" || command == "check") {

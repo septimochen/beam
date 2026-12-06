@@ -210,7 +210,8 @@ Notification availability depends on the desktop and OS settings;
 see [Qt's tray documentation](https://doc.qt.io/qt-6/qsystemtrayicon.html).
 Completion notifications follow size/SHA-256 validation and acknowledgement,
 never payload-byte completion. There is no OS-login startup, background daemon,
-transfer history, folder synchronization, or automatic retry of a failed send.
+transfer history or automatic retry of a failed send. The macOS **Folder Sync**
+tab manages [one-way folder profiles](folder-sync.md) for Android.
 
 ## Progress, connectivity, and settings
 

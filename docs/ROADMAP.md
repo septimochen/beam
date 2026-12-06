@@ -237,6 +237,9 @@ support file and text transfers (including URLs) with stored primary/fallback en
 explicit endpoint override. Discovery remains an untrusted address hint;
 see [pairing](pairing.md) for identity and trust management.
 
+On-demand, one-way [folder sync from Mac to Android](folder-sync.md) supports
+selective updates and conflict reporting for folders such as Obsidian vaults.
+
 Do not add cloud infrastructure or accounts unless explicitly requested. Full folder
 synchronization, backup, distributed filesystems, cloud storage, messaging, and remote
 shells are outside the product scope unless a later user request changes it.

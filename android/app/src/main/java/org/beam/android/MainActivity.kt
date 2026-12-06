@@ -29,6 +29,7 @@ import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import java.util.UUID
 
 @SuppressLint("SetTextI18n") // Status strings include native errors and byte counts.
@@ -55,6 +56,9 @@ class MainActivity : Activity() {
   private lateinit var cancelSend: Button
   private val ui by lazy { BeamUi(this) }
   private var uri: Uri? = null
+  private var syncTarget = ""
+  private var syncPeer = ""
+  private var syncPicked: Pair<Uri, Int>? = null
   private var peerNames = emptyList<String>()
   private val kindIds = listOf(R.id.kind_file, R.id.kind_text)
   private var pendingNetwork: (() -> Unit)? = null
@@ -69,6 +73,7 @@ class MainActivity : Activity() {
         service = (binder as TransferService.LocalBinder).service
         service?.clearReceiveResult()
         service?.listener = { update() }
+        savePickedSyncFolder()
         attempt {
           refreshPeers()
           startPendingReceive()
@@ -94,6 +99,12 @@ class MainActivity : Activity() {
         receiveOnLaunchPending = savedInstanceState.getBoolean("receiveOnLaunchPending", true)
       }
       uri = savedInstanceState.getString("uri")?.let(Uri::parse)
+      syncTarget = savedInstanceState.getString("syncTarget").orEmpty()
+      syncPeer = savedInstanceState.getString("syncPeer").orEmpty()
+      syncPicked =
+        savedInstanceState.getString("syncPicked")?.let {
+          it.toUri() to savedInstanceState.getInt("syncFlags")
+        }
       filename.setText(savedInstanceState.getString("filename", ""))
       review.setText(savedInstanceState.getString("text", ""))
       kinds.check(savedInstanceState.getInt("kind", R.id.kind_file))
@@ -311,6 +322,12 @@ class MainActivity : Activity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     outState.putString("uri", uri?.toString())
+    outState.putString("syncTarget", syncTarget)
+    outState.putString("syncPeer", syncPeer)
+    syncPicked?.let { (uri, flags) ->
+      outState.putString("syncPicked", uri.toString())
+      outState.putInt("syncFlags", flags)
+    }
     outState.putString("filename", filename.text.toString())
     outState.putString("text", review.text.toString())
     outState.putInt("kind", kinds.checkedRadioButtonId)
@@ -548,6 +565,8 @@ class MainActivity : Activity() {
         form.addView(this)
       }
     form.addView(ui.label("Files save to Downloads"))
+    val syncFolders = button("Folder sync destinations…") { showSyncFolders() }
+    form.addView(syncFolders)
     val port = field("Listen port", core.port.toString())
     val timeout = field("Timeout (seconds)", core.timeoutSeconds.toString())
     val dialog =
@@ -558,6 +577,10 @@ class MainActivity : Activity() {
         .setNegativeButton("Cancel", null)
         .setPositiveButton("Save", null)
         .create()
+    syncFolders.setOnClickListener {
+      dialog.dismiss()
+      attempt { showSyncFolders() }
+    }
     dialog.setOnShowListener {
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         attempt {
@@ -573,6 +596,109 @@ class MainActivity : Activity() {
     dialog.show()
   }
 
+  private fun showSyncFolders() {
+    val core = checkNotNull(service) { "Beam is still starting" }
+    val peers = core.call(Command.PEERS).chunked(3)
+    val form = ui.column().apply { setPadding(ui.dp(24), 0, ui.dp(24), 0) }
+    val scroll = android.widget.ScrollView(this).apply { addView(form) }
+    val dialog =
+      AlertDialog.Builder(this)
+        .setTitle("Folder sync destinations")
+        .setView(scroll)
+        .setNegativeButton("Done", null)
+        .create()
+    val targets = core.folderSync.targets()
+    if (targets.isEmpty())
+      form.addView(ui.label("Choose a shared folder and authorize a paired device."))
+    targets.forEach { target ->
+      val peer = peers.firstOrNull { it[2] == target.peer }?.first() ?: "Device needs pairing"
+      form.addView(ui.label(target.name + " · " + peer, 16f, true))
+      form.addView(ui.label(android.provider.DocumentsContract.getTreeDocumentId(target.tree)))
+      val recovery = core.folderSync.recovery(target)
+      if (recovery.isNotEmpty()) {
+        form.addView(ui.label("Previous versions and recovery paths"))
+        form.addView(ui.label(recovery.joinToString("\n")).apply { setTextIsSelectable(true) })
+        form.addView(
+          button("Refresh previous versions") {
+            dialog.dismiss()
+            core.editSync {
+              clearMissingBackups(target)
+              "Previous-version list refreshed"
+            }
+          }
+        )
+      }
+      form.addView(
+        button("Remove " + target.name) {
+          dialog.dismiss()
+          core.editSync {
+            remove(target.name)
+            "Removed folder sync destination " + target.name
+          }
+        }
+      )
+    }
+    val name =
+      EditText(this).apply {
+        hint = "Destination name, e.g. obsidian"
+        contentDescription = "Destination name"
+        setSingleLine()
+        ui.styleInput(this)
+      }
+    form.addView(name)
+    val chooser =
+      Spinner(this).apply {
+        contentDescription = "Authorized paired device"
+        adapter =
+          ArrayAdapter(
+            this@MainActivity,
+            android.R.layout.simple_spinner_dropdown_item,
+            peers.map { it[0] },
+          )
+      }
+    form.addView(chooser)
+    form.addView(
+      button("Choose destination folder…") {
+          val selected =
+            peers.getOrNull(chooser.selectedItemPosition) ?: error("Pair a device first")
+          syncTarget = name.text.toString()
+          require(Regex("[a-z][a-z0-9_-]{0,62}").matches(syncTarget)) {
+            "Use a destination name such as obsidian"
+          }
+          syncPeer = selected[2]
+          dialog.dismiss()
+          pickSyncFolder()
+        }
+        .apply { isEnabled = peers.isNotEmpty() }
+    )
+    dialog.show()
+  }
+
+  @Suppress("DEPRECATION")
+  private fun pickSyncFolder() {
+    startActivityForResult(
+      Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        .addFlags(
+          Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        ),
+      PICK_SYNC_FOLDER,
+    )
+  }
+
+  private fun savePickedSyncFolder() {
+    val (tree, flags) = syncPicked ?: return
+    val core = service ?: return
+    val target = syncTarget
+    val peer = syncPeer
+    syncPicked = null
+    core.editSync {
+      bind(target, peer, tree, flags)
+      "Folder sync destination saved: $target"
+    }
+  }
+
   @Deprecated("Platform activity result callback")
   override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     super.onActivityResult(requestCode, resultCode, data)
@@ -580,6 +706,13 @@ class MainActivity : Activity() {
       attempt {
         refreshPeers()
         startPendingReceive()
+      }
+      return
+    }
+    if (requestCode == PICK_SYNC_FOLDER) {
+      if (resultCode == RESULT_OK && data != null) {
+        data.data?.let { syncPicked = it to data.flags }
+        savePickedSyncFolder()
       }
       return
     }
@@ -594,5 +727,6 @@ class MainActivity : Activity() {
   companion object {
     private val processSession = UUID.randomUUID().toString()
     private const val PICK_FILE = 1
+    private const val PICK_SYNC_FOLDER = 142
   }
 }

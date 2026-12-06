@@ -49,6 +49,9 @@ final class DesktopModel: ObservableObject {
   @Published var content = ""
   @Published var output: String
   @Published var sending = false
+  @Published var syncing = false
+  @Published var syncStatus = ""
+  @Published var syncProgress: Double?
   @Published var receiving = false
   @Published var sendStatus = "Choose a paired device and content."
   @Published var receiveStatus = "Stopped."
@@ -249,6 +252,18 @@ final class DesktopModel: ObservableObject {
     }
   }
 
+  func runFolder(_ name: String, preview: Bool) {
+    do {
+      _ = try bridge.folder(command: "run", arguments: [name, preview ? "preview" : "apply"])
+      sending = bridge.sending
+      syncing = true
+      syncProgress = nil
+      syncStatus = preview ? "Preparing preview…" : "Preparing folder sync…"
+    } catch {
+      syncStatus = error.localizedDescription
+    }
+  }
+
   func checkConnectivity() { checkDevice(peer) }
 
   func checkDevice(_ name: String) {
@@ -301,6 +316,28 @@ final class DesktopModel: ObservableObject {
     if event.checking {
       connectivityStatus = event.message
       deviceChecks[checkedDevice] = event.message
+      return
+    }
+    if event.sending && syncing {
+      switch event.kind {
+      case .completed:
+        syncStatus = event.folderSummary
+        syncProgress = 1
+        syncing = false
+      case .failed:
+        syncStatus = event.message
+        syncProgress = nil
+        syncing = false
+      case .progress:
+        switch event.stage {
+        case .hashing: syncStatus = "Scanning folder…"
+        case .connecting: syncStatus = "Connecting to Android…"
+        case .transferring: syncStatus = "Transferring folder files…"
+        default: syncStatus = "Verifying destination…"
+        }
+        syncProgress = event.total == 0 ? nil : min(1, Double(event.bytes) / Double(event.total))
+      default: break
+      }
       return
     }
     var status: String

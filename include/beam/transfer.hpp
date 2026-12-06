@@ -82,6 +82,7 @@ struct TransferOptions {
     std::chrono::milliseconds connect_timeout{};
     std::function<void(const Endpoint&)> on_connecting{};
 };
+class SyncDestination;
 struct TransferResult {
     std::string filename;
     std::uint64_t bytes{};
@@ -89,6 +90,7 @@ struct TransferResult {
     std::string text{};
     // An authenticated probe has no payload and creates no received content.
     bool connectivity_check{false};
+    std::string folder_summary{};
 };
 // One authenticated peer and one typed payload per invocation. TransferError derives from
 // std::runtime_error. Cancellation before publication removes the partial file;
@@ -102,7 +104,8 @@ void check_connectivity(const Endpoint& endpoint, const std::string& server_name
 // Text is validated in bounded memory and returned in result.text; only files
 // touch the receive directory. A connectivity check returns no content.
 TransferResult receive_content(std::uint16_t port, const std::filesystem::path& directory,
-                               const TransferOptions& options);
+                               const TransferOptions& options, SyncDestination* sync = nullptr,
+                               const std::filesystem::path& sync_staging = {});
 // File-only API: rejects text offers before accepting payload bytes.
 TransferResult receive_file(std::uint16_t port, const std::filesystem::path& directory,
                             const TransferOptions& options);

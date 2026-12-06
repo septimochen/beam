@@ -34,6 +34,7 @@ typedef NS_ENUM(NSInteger, BeamTransferStage) {
 @property(nonatomic, readonly) uint64_t total;
 @property(nonatomic, readonly) double bytesPerSecond;
 @property(nonatomic, readonly, copy) NSString* text;
+@property(nonatomic, readonly, copy) NSString* folderSummary;
 @end
 
 // All methods are called on the application's main thread. Workers remain owned
@@ -60,6 +61,10 @@ typedef NS_ENUM(NSInteger, BeamTransferStage) {
                                     arguments:(NSArray<NSString*>*)arguments
                                         error:(NSError**)error
     NS_SWIFT_NAME(devices(command:arguments:));
+- (nullable NSArray<NSString*>*)folderCommand:(NSString*)command
+                                    arguments:(NSArray<NSString*>*)arguments
+                                        error:(NSError**)error
+    NS_SWIFT_NAME(folder(command:arguments:));
 - (BOOL)unpairPeer:(NSString*)peer error:(NSError**)error;
 - (BOOL)sendToPeer:(NSString*)peer
               kind:(BeamContentKind)kind

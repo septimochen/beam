@@ -69,6 +69,7 @@ void report(NSError** output, const std::exception& error) {
         _total = event.progress.total;
         _bytesPerSecond = event.progress.bytes_per_second;
         _text = display(event.result.text);
+        _folderSummary = display(event.result.folder_summary);
     }
     return self;
 }
@@ -307,6 +308,57 @@ void report(NSError** output, const std::exception& error) {
         } else
             throw std::invalid_argument("Unknown device command");
         return values;
+    } catch (const std::exception& exception) {
+        report(error, exception);
+        return nil;
+    }
+}
+- (NSArray<NSString*>*)folderCommand:(NSString*)command
+                           arguments:(NSArray<NSString*>*)arguments
+                               error:(NSError**)error {
+    try {
+        const auto operation = utf8(command);
+        const auto argument = [&](NSUInteger index) { return utf8(arguments[index]); };
+        if (operation == "list" && arguments.count == 0) {
+            if (!std::filesystem::exists(_config.state_directory))
+                return @[];
+            auto* names = [NSMutableArray<NSString*> array];
+            for (const auto& name : beam::IdentityStore(_config.state_directory).sync_profiles())
+                [names addObject:display(name)];
+            return names;
+        }
+        if (operation == "get" && arguments.count == 1) {
+            const auto profile =
+                beam::IdentityStore(_config.state_directory).sync_profile(argument(0));
+            auto* values = [NSMutableArray<NSString*> arrayWithArray:@[
+                display(profile.source.string()), display(profile.peer), display(profile.target)
+            ]];
+            for (const auto& pattern : profile.include)
+                [values addObject:display("+" + pattern)];
+            for (const auto& pattern : profile.exclude)
+                [values addObject:display("-" + pattern)];
+            return values;
+        }
+        if (operation == "set" && arguments.count >= 4 && arguments.count <= 68) {
+            beam::SyncProfile profile{argument(1), argument(2), argument(3), {}, {}};
+            for (NSUInteger index = 4; index < arguments.count; ++index) {
+                auto pattern = argument(index);
+                if (pattern.size() < 2 || (pattern.front() != '+' && pattern.front() != '-'))
+                    throw std::invalid_argument("Invalid folder sync filter");
+                (pattern.front() == '+' ? profile.include : profile.exclude)
+                    .push_back(pattern.substr(1));
+            }
+            beam::IdentityStore(_config.state_directory).save_sync_profile(argument(0), profile);
+            return @[];
+        }
+        if (operation == "run" && arguments.count == 2 && _service) {
+            beam::desktop::SendRequest request;
+            request.sync = beam::IdentityStore(_config.state_directory).sync_profile(argument(0));
+            request.preview = argument(1) == "preview";
+            _service->send(std::move(request));
+            return @[];
+        }
+        throw std::invalid_argument("Invalid folder sync command");
     } catch (const std::exception& exception) {
         report(error, exception);
         return nil;

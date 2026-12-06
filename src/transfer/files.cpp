@@ -47,8 +47,9 @@ protocol::Digest Hash::finish() {
         throw TransferError(TransferErrorCode::io, "unexpected SHA-256 size");
     return digest;
 }
-Source::Source(const std::filesystem::path& path) {
-    descriptor = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+Source::Source(const std::filesystem::path& path) : Source(AT_FDCWD, path) {}
+Source::Source(int directory, const std::filesystem::path& path) {
+    descriptor = ::openat(directory, path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
     if (descriptor < 0)
         file_error("open input file");
     struct stat status{};
