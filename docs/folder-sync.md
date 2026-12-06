@@ -33,9 +33,11 @@ A trailing slash selects a subtree. `*` matches within a path component and
 a standalone `**` component can span zero or more directories. For example,
 `--include '**/*.md'` selects notes at any depth. Repeat `--include` to allow
 additional types such as `**/*.png`, and repeat `--exclude` to skip other files
-or folders. Exclusions win. With an empty allow list, Beam includes all eligible
-regular files. The example exclusions are optional. Including the attachments that
-notes link to preserves those links in the Android vault.
+or folders. Exclusions win. Beam skips `.git` directories at any depth by default,
+including when a file inside matches an include rule. With an empty allow list,
+Beam includes all eligible regular files. The example exclusions are optional.
+Including the attachments that notes link to preserves those links in the Android
+vault.
 
 Beam copies regular files and creates their parent directories as needed.
 The per-file maximum is 4 GiB. Each run supports up to 50,000 manifest entries

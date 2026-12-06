@@ -110,6 +110,8 @@ void scan(const Directory& directory, const std::string& prefix, const SyncProfi
         if (fstatat(directory.fd, name.c_str(), &status, AT_SYMLINK_NOFOLLOW) != 0)
             io_error("inspect source entry");
         if (S_ISDIR(status.st_mode)) {
+            if (name == ".git")
+                continue;
             if (!sync::valid_path(path))
                 throw std::invalid_argument("Unsupported source folder name: " + path);
             scan(Directory(directory.fd, name.c_str()), path + "/", profile, entries, bytes,

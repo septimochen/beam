@@ -151,12 +151,15 @@ void folder_tests() {
     const auto source = fixture.root / "Test Vault";
     const auto inbox = fixture.root / "inbox";
     const auto staging = fixture.root / "sync-incoming";
-    std::filesystem::create_directories(source / "nested");
+    std::filesystem::create_directories(source / ".git");
+    std::filesystem::create_directories(source / "nested" / ".git");
     std::filesystem::create_directories(source / ".obsidian");
     std::filesystem::create_directory(inbox);
     std::filesystem::create_directory(staging);
     std::ofstream(source / "root.md") << "hello";
     std::ofstream(source / "nested" / "note.md") << "nested";
+    std::ofstream(source / ".git" / "metadata.md") << "root repository metadata";
+    std::ofstream(source / "nested" / ".git" / "metadata.md") << "nested repository metadata";
     std::ofstream(source / ".obsidian" / "settings.md") << "excluded";
     std::ofstream(source / "attachment.pdf") << "not on allowlist";
     std::filesystem::create_symlink(source / "root.md", source / "link.md");
