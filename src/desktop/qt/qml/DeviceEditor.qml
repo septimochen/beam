@@ -55,7 +55,7 @@ Dialog {
                 id: endpoint
                 objectName: "deviceEndpoint"
                 Layout.fillWidth: true
-                placeholderText: "IP address & port, e.g. 192.168.1.20:4269"
+                placeholderText: "Hostname or IP and port, e.g. pixel.local:4269"
                 maximumLength: 256
             }
             Field {

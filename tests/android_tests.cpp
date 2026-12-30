@@ -261,6 +261,12 @@ void tests() {
     static_assert(static_cast<int>(Command::pairing_approve) == 15);
     static_assert(static_cast<int>(Command::pairing_cancel) == 18);
     static_assert(static_cast<int>(Command::import_devices) == 25);
+    const auto names = android.call(Command::hostnames, {});
+    android.call(Command::set_hostname_alias, {"Pixel.local"});
+    require(android.call(Command::hostnames, {}) ==
+                std::vector<std::string>{names.at(0), "pixel.local"},
+            "Android alias update");
+    rejects([&] { android.call(Command::set_hostname_alias, {"bad.domain"}); });
     rejects([&] { android.call(static_cast<Command>(14), {}); });
     rejects([&] { android.call(static_cast<Command>(17), {}); });
     const auto phone = android.call(Command::identity, {}),

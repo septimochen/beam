@@ -293,7 +293,7 @@ private func tests() throws {
     return invitation[0] == "hosting"
   }
   try require(
-    invitation.count == 7 && !invitation[6].isEmpty && invitation[2].hasPrefix("beam-pair:2:"),
+    invitation.count == 7 && !invitation[6].isEmpty && invitation[2].hasPrefix("beam-pair:3:"),
     "Pairing bridge lost QR or version 2 invitation")
   _ = try pairingRight.pairing(command: "host", arguments: ["right"])
   _ = try pairingRight.pairing(command: "join", arguments: [invitation[2]])

@@ -12,8 +12,10 @@ void Window::open_pairing() {
         if (pairing)
             return;
         pairing = std::make_unique<PairingSession>(
-            PairingOptions{config.state_directory,
-                           QSysInfo::machineHostName().toUtf8().toStdString(), config.port});
+            PairingOptions{.state_directory = config.state_directory,
+                           .device_name = QSysInfo::machineHostName().toUtf8().toStdString(),
+                           .transfer_port = config.port,
+                           .advertise = config.advertise});
         values["pairingOpen"] = true;
         try {
             pairing->host();

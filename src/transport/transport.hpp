@@ -62,7 +62,8 @@ void wait_for_operation(std::condition_variable& changed, std::unique_lock<std::
 }
 std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string& server_name,
                                     const TransferOptions& options,
-                                    Protocol protocol = Protocol::transfer);
+                                    Protocol protocol = Protocol::transfer,
+                                    std::chrono::milliseconds attempt_timeout = {});
 std::unique_ptr<Connection> connect_routed(const Endpoint& endpoint, const std::string& server_name,
                                            const TransferOptions& options,
                                            Protocol protocol = Protocol::transfer);

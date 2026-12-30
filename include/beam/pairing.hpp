@@ -35,6 +35,7 @@ struct PairingOptions {
     // Empty selects multicast-capable local interfaces. Explicit numeric local
     // addresses are useful for hosts with multiple links and localhost tests.
     std::vector<std::string> addresses{};
+    bool advertise{true};
 };
 // Application-thread control, value snapshots, joined stop-token workers.
 // No callback enters a UI, JNI, or a TLS implementation callback.

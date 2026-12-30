@@ -8,6 +8,10 @@
 #include <vector>
 
 namespace beam {
+struct Hostnames {
+    std::string generated, alias;
+    bool operator==(const Hostnames&) const = default;
+};
 struct DeviceIdentity {
     std::string fingerprint;
     std::string tls_name;
@@ -46,6 +50,10 @@ class IdentityStore {
     IdentityStore(const IdentityStore&) = delete;
     IdentityStore& operator=(const IdentityStore&) = delete;
     DeviceIdentity initialize();
+    [[nodiscard]] Hostnames hostnames();
+    // Read the atomically published snapshot without taking the writer lock on a worker.
+    [[nodiscard]] static Hostnames read_hostnames(const std::filesystem::path& directory);
+    void set_hostname_alias(const std::string& alias);
     [[nodiscard]] DeviceIdentity identity() const;
     TrustedPeer pair(const std::string& name, const std::filesystem::path& certificate,
                      const std::string& verified_fingerprint, const std::string& endpoint = {});

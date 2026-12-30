@@ -5,6 +5,39 @@
 #include <charconv>
 
 namespace beam {
+std::string mdns_hostname(std::string_view name) {
+    if (name.ends_with('.'))
+        name.remove_suffix(1);
+    if (name.size() < 7 || name.size() > 69)
+        throw std::invalid_argument("Use a hostname like pixel.local");
+    std::string host(name);
+    for (auto& c : host)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c + ('a' - 'A'));
+    if (!host.ends_with(".local") || host.front() == '-' || host[host.size() - 7] == '-' ||
+        !std::all_of(host.begin(), host.end() - 6, [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+        }))
+        throw std::invalid_argument(
+            "Use one label of letters, digits and internal hyphens followed by .local");
+    return host;
+}
+Endpoint transfer_endpoint(std::string_view text) {
+    if (text.size() > 128 || text.empty())
+        throw std::invalid_argument("Invalid transfer endpoint");
+    if (text.front() != '[' &&
+        text.find_first_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") != text.npos) {
+        Endpoint endpoint;
+        try {
+            endpoint = parse_endpoint(std::string(text));
+        } catch (const std::runtime_error& e) {
+            throw std::invalid_argument(e.what());
+        }
+        endpoint.host = mdns_hostname(endpoint.host);
+        return endpoint;
+    }
+    return numeric_endpoint(text);
+}
 Endpoint numeric_endpoint(std::string_view text) {
     if (text.empty() || text.size() > 128 ||
         text.find_first_of("\r\n\t ") != std::string_view::npos ||
@@ -57,9 +90,9 @@ std::string endpoint_string(const Endpoint& endpoint) {
 std::vector<Endpoint> peer_endpoints(const TrustedPeer& peer) {
     std::vector<Endpoint> endpoints;
     if (!peer.endpoint.empty())
-        endpoints.push_back(numeric_endpoint(peer.endpoint));
+        endpoints.push_back(transfer_endpoint(peer.endpoint));
     if (!peer.fallback_endpoint.empty()) {
-        const auto fallback = numeric_endpoint(peer.fallback_endpoint);
+        const auto fallback = transfer_endpoint(peer.fallback_endpoint);
         if (endpoints.empty() || endpoint_string(endpoints.front()) != endpoint_string(fallback))
             endpoints.push_back(fallback);
     }

@@ -18,7 +18,8 @@ not create it. Omit this setting to use the desktop's remembered folder, or
 displays its selected receive directory on stderr when reception starts.
 
 `listen_port` is 1–65535. `discovery` accepts `true`/`false` and controls receiver
-LAN advertisement; it never affects pairing or TLS. `timeout_seconds` is 1–86400
+LAN advertisement. Disabling it omits the generated hostname from new pairings.
+Authentication stays the same. See [LAN hostnames](discovery.md#lan-hostnames). `timeout_seconds` is 1–86400
 and bounds individual transfer waits. Continuous CLI receivers wait indefinitely
 for a peer; `--once` also applies the timeout to that wait. Connectivity checks are capped at five
 seconds per wait. Defaults are 4269, true, and 30 respectively.

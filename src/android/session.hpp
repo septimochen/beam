@@ -34,7 +34,9 @@ enum class Command {
     edit_device,
     export_devices,
     preview_devices,
-    import_devices
+    import_devices,
+    hostnames,
+    set_hostname_alias
 };
 class Session {
     std::filesystem::path state;
@@ -42,12 +44,14 @@ class Session {
 #ifdef BEAM_HAS_PAIRING
     std::unique_ptr<PairingSession> pairing;
     std::uint16_t transfer_port;
+    bool advertise;
 #endif
 
   public:
     explicit Session(const std::filesystem::path& directory, std::uint16_t port = 4269,
                      std::chrono::milliseconds timeout = std::chrono::milliseconds(30000),
-                     std::shared_ptr<SyncDestination> destination = {});
+                     std::shared_ptr<SyncDestination> destination = {},
+                     bool enable_discovery = false);
     std::vector<std::string> call(Command command, const std::vector<std::string>& arguments);
 };
 } // namespace beam::android

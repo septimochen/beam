@@ -226,6 +226,19 @@ void Window::refresh_peers() {
     restart_receiving();
     emit changed();
 }
+void Window::load_hostnames() {
+    attempt([this] {
+        const auto names = IdentityStore(config.state_directory, true).hostnames();
+        values["hostname"] = display(names.generated) + ":" + QString::number(config.port);
+        values["hostnameAlias"] = display(names.alias);
+        values["advertise"] = config.advertise;
+    });
+}
+bool Window::save_hostname_alias(const QString& alias) {
+    attempt(
+        [&] { IdentityStore(config.state_directory).set_hostname_alias(bytes(alias.trimmed())); });
+    return values["deviceError"].toString().isEmpty();
+}
 void Window::open_devices() {
     attempt([this] {
         IdentityStore(config.state_directory, true).initialize();

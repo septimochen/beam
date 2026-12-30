@@ -2,6 +2,7 @@
 #include "beam/beam.hpp"
 #include "beam/discovery.hpp"
 #include "beam/identity.hpp"
+#include "beam/lan.hpp"
 #include "beam/routing.hpp"
 #include <algorithm>
 #include <condition_variable>
@@ -220,12 +221,14 @@ void Service::receive_loop(std::stop_token stop, const std::filesystem::path& di
             }
             options.timeout = config.timeout;
             options.stop_token = stop;
-#ifdef BEAM_HAS_DISCOVERY
-            std::unique_ptr<ReceiverAdvertisement> advertisement;
+#if defined(BEAM_HAS_DISCOVERY) || defined(__ANDROID__)
+            std::unique_ptr<LanAdvertisement> advertisement;
             options.should_cancel = [&] {
                 if (advertisement) {
                     try {
                         advertisement->check();
+                        if (const auto warning = advertisement->take_warning(); !warning.empty())
+                            publish({Direction::receive, EventKind::warning, warning});
                     } catch (const DiscoveryError& error) {
                         publish({Direction::receive, EventKind::warning, error.what()});
                         advertisement.reset();
@@ -236,13 +239,13 @@ void Service::receive_loop(std::stop_token stop, const std::filesystem::path& di
 #endif
             options.on_listening = [&] {
                 listening = true;
-#ifdef BEAM_HAS_DISCOVERY
+#if defined(BEAM_HAS_DISCOVERY) || defined(__ANDROID__)
                 if (config.advertise) {
                     DiscoveryOptions discovery;
                     discovery.stop_token = stop;
                     try {
-                        advertisement =
-                            std::make_unique<ReceiverAdvertisement>(config.port, "Beam", discovery);
+                        advertisement = std::make_unique<LanAdvertisement>(
+                            config.state_directory, config.port, "Beam", discovery);
                     } catch (const DiscoveryError& error) {
                         if (error.cancelled)
                             throw;

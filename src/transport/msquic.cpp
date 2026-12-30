@@ -621,7 +621,8 @@ class QuicConnection final : public Connection {
 };
 } // namespace
 std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string& server_name,
-                                    const TransferOptions& options, Protocol protocol) {
+                                    const TransferOptions& options, Protocol protocol,
+                                    std::chrono::milliseconds attempt_timeout) {
     check_cancel(options);
     auto connection = std::make_unique<QuicConnection>(options, true, protocol);
     auto& api = *connection->runtime.api;
@@ -641,7 +642,8 @@ std::unique_ptr<Connection> connect(const Endpoint& endpoint, const std::string&
     std::unique_lock lock(connection->mutex);
     try {
         connection->wait(
-            lock, [&] { return connection->connected; }, options.connect_timeout, true);
+            lock, [&] { return connection->connected; },
+            attempt_timeout.count() ? attempt_timeout : options.connect_timeout, true);
     } catch (const TransferError& error) {
         lock.unlock();
         connection->abort(error.code);

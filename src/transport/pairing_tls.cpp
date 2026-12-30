@@ -279,14 +279,14 @@ struct Tls::Impl {
         *output = nullptr;
         if (digest && EVP_MD_type(digest) != NID_sha256)
             return 0;
-        *identity = reinterpret_cast<const unsigned char*>("beam-pair/2");
+        *identity = reinterpret_cast<const unsigned char*>("beam-pair/3");
         *size = 11;
         return session(connection, output);
     }
     static int server_psk(SSL* connection, const unsigned char* identity, std::size_t size,
                           SSL_SESSION** output) noexcept {
         *output = nullptr;
-        if (size != 11 || CRYPTO_memcmp(identity, "beam-pair/2", size) != 0)
+        if (size != 11 || CRYPTO_memcmp(identity, "beam-pair/3", size) != 0)
             return 0;
         return session(connection, output);
     }

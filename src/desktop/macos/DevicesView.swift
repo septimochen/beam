@@ -11,6 +11,10 @@ struct DevicesView: View {
   @State private var preview: [String] = []
   @State private var showRestore = false
   @State private var showIdentity = false
+  @State private var showNetwork = false
+  @State private var hostname = ""
+  @State private var networkAlias = ""
+  @State private var advertise = false
   @State private var identity: [String] = []
 
   private var filtered: [ManagedDevice] {
@@ -37,6 +41,15 @@ struct DevicesView: View {
           Label("\(model.devices.count) paired", systemImage: "checkmark.shield")
             .font(.callout).foregroundStyle(.secondary)
           Spacer()
+          Button("LAN settings", systemImage: "network") {
+            perform {
+              let settings = try model.bridge.devices(command: "hostnames", arguments: [])
+              hostname = settings[0]
+              networkAlias = settings[1]
+              advertise = settings[2] == "1"
+              showNetwork = true
+            }
+          }
           Button("My identity", systemImage: "person.crop.circle") {
             perform {
               identity = try model.bridge.devices(command: "identity", arguments: [])
@@ -72,7 +85,7 @@ struct DevicesView: View {
             Text(
               model.devices.isEmpty
                 ? "Add a device with a QR code or an invitation."
-                : "Try another name or IP address."
+                : "Try another name or address."
             ).foregroundStyle(.secondary)
             if model.devices.isEmpty { Button("Add device", action: model.openPairing) }
           }.frame(maxWidth: .infinity).padding(.vertical, 28)
@@ -190,6 +203,35 @@ struct DevicesView: View {
         }
       }.padding(28).frame(width: 530)
     }
+    .sheet(isPresented: $showNetwork) {
+      VStack(alignment: .leading, spacing: 16) {
+        Label("LAN settings", systemImage: "network").font(.title2.bold())
+        Text("Paired hostname").font(.headline)
+        Text("\(hostname):\(model.port)").font(.body.monospaced()).textSelection(.enabled)
+        Text(
+          advertise
+            ? "Both names are visible on your local network while receiving."
+            : "LAN advertising is disabled in this session."
+        )
+        .foregroundStyle(.secondary)
+        TextField("Optional alias", text: $networkAlias, prompt: Text("studio.local"))
+        Text("Leave the alias empty to remove it. Paired devices keep using the generated name.")
+          .foregroundStyle(.secondary)
+        if !model.deviceError.isEmpty { Text(model.deviceError).foregroundStyle(.red) }
+        HStack {
+          Spacer()
+          Button("Cancel") { showNetwork = false }.keyboardShortcut(.cancelAction)
+          Button("Save") {
+            perform {
+              _ = try model.bridge.devices(
+                command: "setAlias",
+                arguments: [networkAlias.trimmingCharacters(in: .whitespacesAndNewlines)])
+              showNetwork = false
+            }
+          }.keyboardShortcut(.defaultAction)
+        }
+      }.padding(28).frame(width: 480)
+    }
     .sheet(isPresented: $showIdentity) {
       VStack(alignment: .leading, spacing: 16) {
         Label("This device’s identity", systemImage: "checkmark.shield").font(.title2.bold())
@@ -262,10 +304,10 @@ private struct DeviceEditor: View {
             TextField("Device name", text: $name)
             Text("1–63 lowercase letters, numbers, - or _; start with a letter.")
               .font(.caption).foregroundStyle(.secondary)
-            TextField("IP address & port", text: $endpoint, prompt: Text("192.168.1.20:4269"))
+            TextField("Hostname or IP and port", text: $endpoint, prompt: Text("192.168.1.20:4269"))
             TextField("Fallback address (optional)", text: $fallback)
             Text(
-              "IPv6: [address]:port. Leave an address empty to remove it. Saving stops active transfers and checks."
+              "Use pixel.local:4269, IP:port or [IPv6]:port. Leave an address empty to remove it. Saving stops active transfers and checks."
             )
             .font(.caption).foregroundStyle(.secondary)
           }

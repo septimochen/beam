@@ -27,7 +27,9 @@ internal object PairingQr {
         // detection can fail format/checksum validation as well as discovery.
         QRCodeReader().decode(bitmap, mapOf(DecodeHintType.PURE_BARCODE to true)).text
       }
-    require(text.length <= 2048 && text.startsWith("beam-pair:2:")) {
+    if (text.length <= 2048 && text.startsWith("beam-pair:2:"))
+      return text // Native pairing provides update guidance.
+    require(text.length <= 2048 && text.startsWith("beam-pair:3:")) {
       "Not a Beam pairing invitation"
     }
     return text

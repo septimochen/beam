@@ -567,12 +567,21 @@ class MainActivity : Activity() {
     form.addView(ui.label("Files save to Downloads"))
     val syncFolders = button("Folder sync destinations…") { showSyncFolders() }
     form.addView(syncFolders)
+    val names = core.call(Command.HOSTNAMES)
+    form.addView(ui.label("Paired hostname · " + names[0]))
+    val alias = field("Optional alias (e.g. pixel.local)", names[1])
+    val advertise =
+      android.widget.CheckBox(this).apply {
+        text = "Advertise Beam names and port on the LAN while receiving"
+        isChecked = core.advertise
+      }
+    form.addView(advertise)
     val port = field("Listen port", core.port.toString())
     val timeout = field("Timeout (seconds)", core.timeoutSeconds.toString())
     val dialog =
       AlertDialog.Builder(this)
         .setTitle("Settings")
-        .setView(form)
+        .setView(android.widget.ScrollView(this).apply { addView(form) })
         .setMessage("Stop transfers before editing network settings.")
         .setNegativeButton("Cancel", null)
         .setPositiveButton("Save", null)
@@ -588,6 +597,8 @@ class MainActivity : Activity() {
             core.receiveFolder,
             port.text.toString().toInt(),
             timeout.text.toString().toInt(),
+            alias.text.toString().trim(),
+            advertise.isChecked,
           )
           dialog.dismiss()
         }

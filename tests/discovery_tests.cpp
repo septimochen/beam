@@ -169,6 +169,9 @@ int main() {
         require(!beam::is_discovery_name(std::string(64, 'a')), "overlong name accepted");
         beam::DiscoveryOptions options;
         options.timeout = std::chrono::milliseconds(80);
+        const auto direct = beam::resolve_local({"laptop.local", 9999}, options);
+        require(direct.size() == 2 && direct.front().port == 9999 && live == 0,
+                "direct lookup or cleanup failed");
         const auto devices = beam::discover_devices(options);
         require(devices.size() == 2 && resolves == 3,
                 "duplicate/interface/removal handling failed");

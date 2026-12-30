@@ -146,6 +146,9 @@ int main() {
             static_cast<void>(beam::pairing_protocol::unpack(std::string("\0\0\0\1\0", 5)));
         });
         auto old_invitation = invitation.invitation;
+        require(invitation.invitation.starts_with("beam-pair:3:"), "wrong pairing version");
+        old_invitation.replace(0, 12, "beam-pair:2:");
+        fails([&] { joiner.join(old_invitation); });
         old_invitation.replace(0, 12, "beam-pair:1:");
         fails([&] { joiner.join(old_invitation); });
         const auto legacy_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
@@ -185,6 +188,21 @@ int main() {
         await(host, beam::PairingState::paired);
         await(joiner, beam::PairingState::paired);
         const auto host_peer = beam::IdentityStore(root / "host").peer("phone");
+#if defined(BEAM_HAS_DISCOVERY) || defined(__ANDROID__)
+        const auto phone_names = beam::IdentityStore(root / "phone").hostnames();
+        require(host_peer.endpoint == phone_names.generated + ":4269" &&
+                    host_peer.fallback_endpoint == "127.0.0.1:4269",
+                "incorrect automatic routes");
+        beam::IdentityStore(root / "phone").set_hostname_alias("Pocket.LOCAL.");
+        const auto changed = beam::IdentityStore(root / "phone").hostnames();
+        require(changed.alias == "pocket.local" && changed.generated == phone_names.generated,
+                "alias changed stable name");
+        fails([&] { beam::IdentityStore(root / "phone").set_hostname_alias(changed.generated); });
+        fails([&] { beam::IdentityStore(root / "phone").set_hostname_alias("bad.name.local"); });
+#else
+        require(host_peer.endpoint == "127.0.0.1:4269" && host_peer.fallback_endpoint.empty(),
+                "unexpected hostname");
+#endif
         require(host_peer.identity.fingerprint ==
                     beam::IdentityStore(root / "phone").identity().fingerprint,
                 "host saved incorrect certificate");
@@ -229,6 +247,9 @@ int main() {
             require(recovery.has_incomplete_pairing(), "restart lost incomplete receipt state");
             static_cast<void>(recovery.commit_pairing());
             require(recovery.peers().size() == 1 &&
+                        recovery.peer(host_peer.name).fallback_endpoint ==
+                            host_peer.fallback_endpoint &&
+                        recovery.peer(host_peer.name).endpoint == host_peer.endpoint &&
                         recovery.peer(host_peer.name).identity.fingerprint ==
                             host_peer.identity.fingerprint,
                     "restart duplicated or replaced pinned trust");

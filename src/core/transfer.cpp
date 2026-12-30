@@ -1,5 +1,6 @@
 #include "beam/transfer.hpp"
 #include "beam/beam.hpp"
+#include "beam/discovery.hpp"
 #include "beam/routing.hpp"
 #include "protocol/codec.hpp"
 #include "transfer/files.hpp"
@@ -7,6 +8,7 @@
 #include "transport/transport.hpp"
 #include <array>
 #include <charconv>
+#include <exception>
 #include <stdexcept>
 
 namespace beam {
@@ -44,7 +46,7 @@ void validate_options(const TransferOptions& options) {
     if (options.fallback_endpoints.size() > 3)
         throw std::invalid_argument("at most three fallback endpoints are allowed");
     for (const auto& endpoint : options.fallback_endpoints)
-        static_cast<void>(numeric_endpoint(endpoint_string(endpoint)));
+        static_cast<void>(transfer_endpoint(endpoint_string(endpoint)));
     if (options.credentials.certificate.empty() || options.credentials.private_key.empty() ||
         (options.credentials.ca_certificate.empty() &&
          options.credentials.pinned_certificates.empty()))
@@ -59,26 +61,72 @@ std::unique_ptr<transport::Connection> transport::connect_routed(const Endpoint&
                                                                  const std::string& server_name,
                                                                  const TransferOptions& options,
                                                                  Protocol protocol) {
-    std::vector<Endpoint> candidates{numeric_endpoint(endpoint_string(endpoint))};
-    for (const auto& fallback : options.fallback_endpoints) {
-        const auto normalized = numeric_endpoint(endpoint_string(fallback));
-        if (std::none_of(candidates.begin(), candidates.end(), [&](const auto& candidate) {
-                return endpoint_string(candidate) == endpoint_string(normalized);
-            }))
-            candidates.push_back(normalized);
-    }
-    for (std::size_t index = 0; index < candidates.size(); ++index) {
-        transport::check_cancel(options);
-        if (options.on_connecting)
-            options.on_connecting(candidates[index]);
-        transport::check_cancel(options);
-        try {
-            return transport::connect(candidates[index], server_name, options, protocol);
-        } catch (const transport::ConnectFailure&) {
-            if (index + 1 == candidates.size())
-                throw;
+    using namespace std::chrono;
+    std::vector<Endpoint> routes{transfer_endpoint(endpoint_string(endpoint))};
+    for (const auto& fallback : options.fallback_endpoints)
+        routes.push_back(transfer_endpoint(endpoint_string(fallback)));
+    std::vector<std::string> attempted;
+    std::exception_ptr failure;
+    for (const auto& route : routes) {
+        check_cancel(options);
+        std::vector<Endpoint> addresses;
+        if (route.host.ends_with(".local")) {
+#if defined(BEAM_HAS_DISCOVERY) || defined(__ANDROID__)
+            try {
+                DiscoveryOptions lookup;
+                lookup.timeout =
+                    std::clamp(options.timeout / 3, milliseconds(1), milliseconds(1500));
+                lookup.stop_token = options.stop_token;
+                lookup.should_cancel = options.should_cancel;
+                addresses = resolve_local(route, lookup);
+            } catch (const DiscoveryError& error) {
+                if (error.cancelled)
+                    throw TransferError(TransferErrorCode::cancelled, error.what());
+                failure = std::make_exception_ptr(
+                    TransferError(TransferErrorCode::transport, error.what()));
+                continue;
+            }
+            if (addresses.empty()) {
+                failure = std::make_exception_ptr(
+                    TransferError(TransferErrorCode::transport,
+                                  "Could not resolve " + route.host + " on this LAN"));
+                continue;
+            }
+#else
+            failure = std::make_exception_ptr(
+                TransferError(TransferErrorCode::transport, "mDNS is disabled in this build"));
+            continue;
+#endif
+        } else
+            addresses.push_back(route);
+        // Share the per-route connection budget between answers. Keep the
+        // original TransferOptions alive for all streams on a successful connection.
+        auto budget = options.connect_timeout.count() ? options.connect_timeout : options.timeout;
+        const auto deadline = steady_clock::now() + budget;
+        for (std::size_t i = 0; i < addresses.size(); ++i) {
+            const auto address = numeric_endpoint(endpoint_string(addresses[i]));
+            const auto key = endpoint_string(address);
+            if (std::find(attempted.begin(), attempted.end(), key) != attempted.end())
+                continue;
+            const auto left = ceil<milliseconds>(deadline - steady_clock::now());
+            if (left.count() <= 0 && i > 0)
+                break;
+            const auto attempt =
+                std::max(milliseconds(1), left / static_cast<int>(addresses.size() - i));
+            attempted.push_back(key);
+            check_cancel(options);
+            if (options.on_connecting)
+                options.on_connecting(address);
+            check_cancel(options);
+            try {
+                return transport::connect(address, server_name, options, protocol, attempt);
+            } catch (const transport::ConnectFailure&) {
+                failure = std::current_exception();
+            }
         }
     }
+    if (failure)
+        std::rethrow_exception(failure);
     throw std::logic_error("missing transfer endpoint");
 }
 namespace {

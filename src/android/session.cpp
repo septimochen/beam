@@ -3,12 +3,13 @@
 
 namespace beam::android {
 Session::Session(const std::filesystem::path& directory, std::uint16_t port,
-                 std::chrono::milliseconds timeout, std::shared_ptr<SyncDestination> destination)
-    : state(directory), service({directory, port, false, timeout, std::move(destination),
+                 std::chrono::milliseconds timeout, std::shared_ptr<SyncDestination> destination,
+                 bool enable_discovery)
+    : state(directory), service({directory, port, enable_discovery, timeout, std::move(destination),
                                  directory.parent_path() / "sync-incoming"})
 #ifdef BEAM_HAS_PAIRING
       ,
-      transfer_port(port)
+      transfer_port(port), advertise(enable_discovery)
 #endif
 {
     IdentityStore store(state, true);
@@ -27,6 +28,7 @@ std::vector<std::string> Session::call(Command command, const std::vector<std::s
     case Command::endpoint:
         expected = 2;
         break;
+    case Command::set_hostname_alias:
     case Command::unpair:
     case Command::preview_devices:
     case Command::import_devices:
@@ -50,6 +52,13 @@ std::vector<std::string> Session::call(Command command, const std::vector<std::s
             throw std::invalid_argument("Android argument exceeds bounds or contains NUL");
     }
     switch (command) {
+    case Command::hostnames: {
+        const auto names = IdentityStore(state).hostnames();
+        return {names.generated, names.alias};
+    }
+    case Command::set_hostname_alias:
+        IdentityStore(state).set_hostname_alias(arguments[0]);
+        break;
     case Command::device_details: {
         std::vector<std::string> result;
         for (const auto& peer : IdentityStore(state).peers())
@@ -87,8 +96,10 @@ std::vector<std::string> Session::call(Command command, const std::vector<std::s
     case Command::pairing_host:
         if (service.is_sending() || service.is_checking())
             throw std::logic_error("Wait for the active transfer before pairing");
-        pairing =
-            std::make_unique<PairingSession>(PairingOptions{state, arguments[0], transfer_port});
+        pairing = std::make_unique<PairingSession>(PairingOptions{.state_directory = state,
+                                                                  .device_name = arguments[0],
+                                                                  .transfer_port = transfer_port,
+                                                                  .advertise = advertise});
         pairing->host();
         break;
     case Command::pairing_join:
@@ -100,8 +111,11 @@ std::vector<std::string> Session::call(Command command, const std::vector<std::s
         if (!pairing) {
             if (command == Command::pairing_cancel)
                 break;
-            pairing = std::make_unique<PairingSession>(
-                PairingOptions{state, "Beam Android", transfer_port});
+            pairing =
+                std::make_unique<PairingSession>(PairingOptions{.state_directory = state,
+                                                                .device_name = "Beam Android",
+                                                                .transfer_port = transfer_port,
+                                                                .advertise = advertise});
         }
         if (command == Command::pairing_join)
             pairing->join(arguments[0]);

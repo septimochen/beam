@@ -94,6 +94,8 @@ class Window : public QObject {
     Q_INVOKABLE void choose_certificate();
     Q_INVOKABLE void unpair_device(const QString& name);
     Q_INVOKABLE void show_identity();
+    Q_INVOKABLE void load_hostnames();
+    Q_INVOKABLE bool save_hostname_alias(const QString& alias);
     Q_INVOKABLE void copy_certificate();
     Q_INVOKABLE void export_devices();
     Q_INVOKABLE void preview_import();

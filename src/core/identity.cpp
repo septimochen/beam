@@ -188,7 +188,7 @@ std::string read_file(int fd, bool private_file, std::size_t limit = max_certifi
 void validate_endpoint(const std::string& text) {
     if (text.empty())
         return;
-    static_cast<void>(numeric_endpoint(text));
+    static_cast<void>(transfer_endpoint(text));
 }
 bool fingerprint_valid(std::string_view value) {
     return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
@@ -489,6 +489,35 @@ bool is_peer_name(std::string_view name) noexcept {
 IdentityStore::IdentityStore(const std::filesystem::path& directory, bool create)
     : implementation(std::make_unique<Impl>(directory, create)) {}
 IdentityStore::~IdentityStore() = default;
+Hostnames IdentityStore::hostnames() {
+    if (!implementation->exists("hostname")) {
+        std::array<unsigned char, 6> random{};
+        checked(RAND_bytes(random.data(), static_cast<int>(random.size())) == 1,
+                "generate local hostname failed");
+        implementation->write("hostname", "beam-" + hex(random.data(), random.size()) + ".local\n");
+    }
+    return read_hostnames(implementation->directory);
+}
+Hostnames IdentityStore::read_hostnames(const std::filesystem::path& directory) {
+    File root(open_directory(std::filesystem::absolute(directory).lexically_normal(), false));
+    File file(openat(root.descriptor, "hostname", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC),
+              "read hostname");
+    const auto record = read_file(file.descriptor, true, 150);
+    const auto split = record.find('\n');
+    checked(split != record.npos, "Invalid hostname settings");
+    Hostnames names{mdns_hostname(record.substr(0, split)), {}};
+    if (split + 1 < record.size())
+        names.alias = mdns_hostname(record.substr(split + 1));
+    checked(names.alias != names.generated, "Duplicate hostname");
+    return names;
+}
+void IdentityStore::set_hostname_alias(const std::string& alias) {
+    const auto generated = hostnames().generated;
+    const auto value = alias.empty() ? std::string{} : mdns_hostname(alias);
+    if (value == generated)
+        throw std::invalid_argument("Choose an alias different from the generated hostname");
+    implementation->write("hostname", generated + "\n" + value, true);
+}
 DeviceIdentity IdentityStore::initialize() {
     if (!implementation->exists("identity.pem")) {
         checked(peers().empty() && !implementation->exists("pairing.journal"),
@@ -496,6 +525,7 @@ DeviceIdentity IdentityStore::initialize() {
                 "explicitly start with a new store");
         implementation->write("identity.pem", generate_identity());
     }
+    static_cast<void>(hostnames());
     return identity();
 }
 DeviceIdentity IdentityStore::identity() const {
@@ -512,13 +542,18 @@ DeviceIdentity IdentityStore::identity() const {
             "device private key does not match its certificate");
     return describe(certificate.get());
 }
+namespace {
+TrustedPeer parse_peer_record(const std::string& name, std::string_view remaining);
+}
 TrustedPeer IdentityStore::peer(const std::string& name) const {
     if (!is_peer_name(name))
         throw std::invalid_argument(
             "peer name must be 1-63 lowercase letters, digits, '-' or '_', starting with a letter");
     checked(implementation->exists(name + ".peer"), ("unknown trusted peer: " + name).c_str());
-    const auto text = implementation->read(name + ".peer");
-    std::string_view remaining(text);
+    return parse_peer_record(name, implementation->read(name + ".peer"));
+}
+namespace {
+TrustedPeer parse_peer_record(const std::string& name, std::string_view remaining) {
     const auto line = [&]() {
         const auto newline = remaining.find('\n');
         checked(newline != std::string_view::npos, "invalid peer record");
@@ -537,6 +572,20 @@ TrustedPeer IdentityStore::peer(const std::string& name) const {
     auto certificate = parse_certificate(std::string(remaining));
     return {name, endpoint, describe(certificate.get(), false), fallback};
 }
+TrustedPeer parse_journal(const std::string& record) {
+    const auto first = record.find('\n');
+    checked(first != record.npos && is_peer_name(record.substr(0, first)),
+            "Invalid pairing journal");
+    const auto candidate =
+        parse_peer_record(record.substr(0, first), std::string_view(record).substr(first + 1));
+    const auto body = std::string_view(record).substr(first + 1);
+    checked(body == peer_record(candidate) ||
+                (candidate.fallback_endpoint.empty() &&
+                 body == candidate.endpoint + "\n" + candidate.identity.certificate_pem),
+            "Invalid pairing journal");
+    return candidate;
+}
+} // namespace
 std::vector<TrustedPeer> IdentityStore::peers() const {
     // openat creates a fresh directory cursor; dup would share a previous scan's offset.
     File cursor(openat(implementation->root.descriptor, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
@@ -747,19 +796,17 @@ bool IdentityStore::has_incomplete_pairing() const {
 void IdentityStore::prepare_pairing(const TrustedPeer& candidate) {
     checked(is_peer_name(candidate.name), "invalid pairing alias");
     validate_endpoint(candidate.endpoint);
+    validate_endpoint(candidate.fallback_endpoint);
     const auto remote = validate_public_certificate(candidate.identity.certificate_pem);
     checked(remote.fingerprint == candidate.identity.fingerprint &&
                 remote.fingerprint != identity().fingerprint,
             "invalid pairing identity");
-    const auto record = candidate.name + "\n" + candidate.endpoint + "\n" + remote.certificate_pem;
+    const auto record = candidate.name + "\n" + peer_record(candidate);
     if (has_incomplete_pairing()) {
         // Retry only the same locally approved alias and exact certificate.
-        const auto previous = implementation->read("pairing.journal");
-        const auto first = previous.find('\n');
-        const auto second = previous.find('\n', first + 1);
-        checked(first != std::string::npos && second != std::string::npos &&
-                    previous.substr(0, first) == candidate.name &&
-                    previous.substr(second + 1) == remote.certificate_pem,
+        const auto previous = parse_journal(implementation->read("pairing.journal"));
+        checked(previous.name == candidate.name &&
+                    previous.identity.certificate_pem == remote.certificate_pem,
                 "another incomplete pairing exists; forget it explicitly first");
     }
     const auto current = peers();
@@ -778,19 +825,13 @@ void IdentityStore::prepare_pairing(const TrustedPeer& candidate) {
     implementation->write("pairing.journal", record, has_incomplete_pairing());
 }
 TrustedPeer IdentityStore::commit_pairing() {
-    const auto record = implementation->read("pairing.journal");
-    const auto first = record.find('\n');
-    const auto second = record.find('\n', first + 1);
-    checked(first != std::string::npos && second != std::string::npos, "invalid pairing journal");
-    TrustedPeer candidate{record.substr(0, first), record.substr(first + 1, second - first - 1),
-                          validate_public_certificate(record.substr(second + 1))};
+    const auto candidate = parse_journal(implementation->read("pairing.journal"));
     // Recheck while holding the store lock; another process may have added a peer.
     prepare_pairing(candidate);
     for (const auto& saved : peers())
         if (saved.identity.fingerprint == candidate.identity.fingerprint)
             return saved;
-    implementation->write(candidate.name + ".peer",
-                          candidate.endpoint + "\n" + candidate.identity.certificate_pem);
+    implementation->write(candidate.name + ".peer", peer_record(candidate));
     return candidate;
 }
 void IdentityStore::finish_pairing() {

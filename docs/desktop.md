@@ -129,8 +129,9 @@ Linux's default launcher path follows `XDG_DATA_HOME` just as installation does.
 
 Choose **Add device** for QR display or invitation paste.
 Review and approve on both devices; see [pairing](pairing.md). Manual CLI PEM
-pairing remains available as an advanced option. Set a peer's numeric address
-with `beam peer NAME --endpoint IP:PORT` or its optional fallback endpoint. Click
+pairing remains available as an advanced option. Open **Devices → LAN settings** to see the
+generated hostname and edit the optional alias. Set a peer's address
+with `beam peer NAME --endpoint HOST:PORT` or its optional fallback endpoint. Click
 **Refresh devices** after CLI changes. Discovery never chooses or approves a peer.
 The app reports missing identity, peers, or addresses with setup guidance.
 

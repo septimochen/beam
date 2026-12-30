@@ -256,9 +256,7 @@ class DevicesActivity : Activity() {
         )
       )
       empty.addView(
-        label(
-          if (rows.isEmpty()) "Tap Add device to connect." else "Try another name or IP address."
-        )
+        label(if (rows.isEmpty()) "Tap Add device to connect." else "Try another name or address.")
       )
       list.addView(empty)
     }
@@ -417,10 +415,10 @@ class DevicesActivity : Activity() {
     val form = dialogForm()
     val name = field(form, "Device name", device[0], 63)
     form.addView(label("1–63 lowercase letters, numbers, - or _; start with a letter.", 12f))
-    val endpoint = field(form, "IP address & port", device[1])
+    val endpoint = field(form, "Hostname or IP and port", device[1])
     form.addView(
       label(
-        "Use IP:port or [IPv6]:port. Leave empty to remove. Saving stops active transfers and checks.",
+        "Use pixel.local:4269, IP:port or [IPv6]:port. Leave empty to remove. Saving stops active transfers and checks.",
         12f,
       )
     )
@@ -531,7 +529,7 @@ class DevicesActivity : Activity() {
       )
     )
     val name = field(form, "Device name", "", 63)
-    val endpoint = field(form, "IP address & port (optional)")
+    val endpoint = field(form, "Hostname or IP and port (optional)")
     val fingerprint = field(form, "Verified SHA-256", "", 64)
     val pem = field(form, "Public certificate PEM", pemValue, Selection.MAX_CERTIFICATE, true)
     val error = label("")

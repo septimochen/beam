@@ -133,7 +133,8 @@ void DNSSD_API address_reply(DNSServiceRef, DNSServiceFlags flags, std::uint32_t
     auto& service = *static_cast<Service*>(context);
     service.browser.callback([&] {
         if (error != kDNSServiceErr_NoError || service.removed || !data ||
-            index != service.device.interface_index || record_class != kDNSServiceClass_IN)
+            (service.device.interface_index && index != service.device.interface_index) ||
+            record_class != kDNSServiceClass_IN)
             return;
         const bool ipv6 = type == kDNSServiceType_AAAA && length == 16;
         if (!ipv6 && !(type == kDNSServiceType_A && length == 4))
@@ -141,16 +142,22 @@ void DNSSD_API address_reply(DNSServiceRef, DNSServiceFlags flags, std::uint32_t
         std::array<unsigned char, 16> bytes{};
         std::memcpy(bytes.data(), data, length);
         // Do not display unspecified, multicast, or limited-broadcast destinations.
-        if (ipv6 ? (std::all_of(bytes.begin(), bytes.end(), [](auto b) { return b == 0; }) ||
-                    bytes[0] == 0xff)
-                 : (bytes[0] == 0 || bytes[0] >= 224))
+        if (ipv6
+                ? (std::all_of(bytes.begin(), bytes.end(), [](auto b) { return b == 0; }) ||
+                   bytes[0] == 0xff ||
+                   (std::all_of(bytes.begin(), bytes.begin() + 10, [](auto b) { return b == 0; }) &&
+                    bytes[10] == 0xff && bytes[11] == 0xff))
+                : (bytes[0] == 0 || bytes[0] >= 224))
             return;
         std::array<char, INET6_ADDRSTRLEN> text{};
         if (!inet_ntop(ipv6 ? AF_INET6 : AF_INET, data, text.data(), text.size()))
             return;
         std::string host(text.data());
-        if (ipv6 && bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80)
+        if (ipv6 && bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) {
+            if (!index)
+                return;
             host += "%" + std::to_string(index);
+        }
         auto& endpoints = service.device.endpoints;
         const auto found =
             std::find_if(endpoints.begin(), endpoints.end(),
@@ -266,6 +273,33 @@ std::vector<DiscoveredDevice> discover_devices(const DiscoveryOptions& options) 
     });
     return devices;
 }
+std::vector<Endpoint> resolve_local(const Endpoint& route, const DiscoveryOptions& options) {
+    validate(options);
+    check_cancel(options);
+    Browser browser;
+    Service target(browser, {}, 0);
+    target.port = route.port;
+    const auto name = route.host + ".";
+    if (!local_hostname(name))
+        throw DiscoveryError("Invalid local hostname");
+    check_dns(DNSServiceQueryRecord(&target.ipv4.value, 0, 0, name.c_str(), kDNSServiceType_A,
+                                    kDNSServiceClass_IN, address_reply, &target));
+    check_dns(DNSServiceQueryRecord(&target.ipv6.value, 0, 0, name.c_str(), kDNSServiceType_AAAA,
+                                    kDNSServiceClass_IN, address_reply, &target));
+    const auto deadline = std::chrono::steady_clock::now() + options.timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        check_cancel(options);
+        if (ready(target.ipv4.value, 20))
+            check_dns(DNSServiceProcessResult(target.ipv4.value));
+        if (ready(target.ipv6.value, 20))
+            check_dns(DNSServiceProcessResult(target.ipv6.value));
+        browser.check();
+        if (!target.device.endpoints.empty())
+            break;
+    }
+    check_cancel(options);
+    return target.device.endpoints;
+}
 struct ReceiverAdvertisement::Impl {
     Reference registration;
     mutable std::mutex mutex;
@@ -306,8 +340,10 @@ ReceiverAdvertisement::ReceiverAdvertisement(std::uint16_t port, const std::stri
     check_cancel(options);
     const unsigned char txt[]{3, 'v', '=', '4'};
     auto& self = *implementation;
-    check_dns(DNSServiceRegister(&self.registration.value, 0, 0, name.c_str(), service_type, domain,
-                                 nullptr, htons(port), sizeof(txt), txt, Impl::reply, &self));
+    check_dns(DNSServiceRegister(
+        &self.registration.value, 0, 0, name.c_str(), service_type, domain,
+        options.registration_host.empty() ? nullptr : options.registration_host.c_str(),
+        htons(port), sizeof(txt), txt, Impl::reply, &self));
     const auto deadline = std::chrono::steady_clock::now() + options.timeout;
     while (!self.registered) {
         check_cancel(options);

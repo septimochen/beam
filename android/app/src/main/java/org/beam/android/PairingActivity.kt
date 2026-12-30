@@ -149,6 +149,7 @@ class PairingActivity : ComponentActivity() {
         File(filesDir.canonicalFile, "identity").path,
         settings.getInt("port", 4269),
         settings.getInt("timeout", 30) * 1000,
+        advertise = settings.getBoolean("advertise", true),
       )
   }
 
@@ -311,7 +312,7 @@ class PairingActivity : ComponentActivity() {
                 val text = PairingQr.decode(data, image.width, image.height)
                 if (
                   text.length <= 2048 &&
-                    text.startsWith("beam-pair:2:") &&
+                    (text.startsWith("beam-pair:3:") || text.startsWith("beam-pair:2:")) &&
                     scanning.compareAndSet(true, false)
                 )
                   main.post {

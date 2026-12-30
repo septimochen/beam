@@ -10,6 +10,7 @@ root=$(mktemp -d)
 receiver_pid=
 trap 'if [[ -n "$peer_pid" ]]; then kill "$peer_pid" 2>/dev/null || true; wait "$peer_pid" 2>/dev/null || true; fi; if [[ -n "$receiver_pid" ]]; then kill "$receiver_pid" 2>/dev/null || true; wait "$receiver_pid" 2>/dev/null || true; fi; rm -rf "$root"' EXIT
 cd "$root"
+export XDG_CONFIG_HOME="$(pwd -P)/state"
 mkdir output source
 "$openssl" req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj /CN=Beam-Test-CA >/dev/null 2>&1
 for peer in server client; do
@@ -53,14 +54,18 @@ for file in empty.bin small.bin large.bin; do
     esac
     if [[ "$discovery_mode" == discovery && "$file" == empty.bin ]]; then
         discovery_name="Beam-CLI-Test-$$"
+        "$beam" hostname set "beam-alias-$$.local"
     fi
     start_receiver
     if [[ -n "${discovery_name:-}" ]]; then
         "$beam" devices --timeout 2 >devices.log 2>devices.err
-        # Choose a discovered IPv4 endpoint; explicitly use the provisioned TLS name.
+        # The service must resolve through the generated name. Exercise the
+        # independent alias with the explicitly provisioned certificate name.
+        generated=$("$beam" hostname | awk '/^Hostname: / { print $2 }')
+        grep -F "$generated" devices.log || { cat devices.log receiver.log; exit 1; }
         discovered_endpoint=$(awk -F '\t' -v name="$discovery_name" '$1 == name && $2 !~ /^\[/ {print $2; exit}' devices.log)
         if [[ -z "$discovered_endpoint" ]]; then cat devices.log devices.err receiver.log; exit 1; fi
-        if ! "$beam" send "$discovered_endpoint" "source/$file" --server-name localhost --cert client.pem --key client.key --ca ca.pem --timeout 5 >sender.log 2>&1; then cat sender.log receiver.log; exit 1; fi
+        if ! "$beam" send "beam-alias-$$.local:$port" "source/$file" --server-name localhost --cert client.pem --key client.key --ca ca.pem --timeout 5 >sender.log 2>&1; then cat sender.log receiver.log; exit 1; fi
         if ! wait_receiver; then cat receiver.log; exit 1; fi
         cmp "source/$file" "output/$file"
         "$beam" devices --timeout 1 >devices.log 2>devices.err
@@ -72,6 +77,7 @@ for file in empty.bin small.bin large.bin; do
     if ! wait_receiver; then cat receiver.log; exit 1; fi
     cmp "source/$file" "output/$file"
 done
+unset XDG_CONFIG_HOME
 # The CLI creates and displays the default Downloads folder, and honors overrides.
 mkdir -p test-home/.config/beam configured
 printf 'default destination' >source/default.bin

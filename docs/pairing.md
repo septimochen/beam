@@ -18,7 +18,10 @@ QUIC/TLS connection and exact full SHA-256 leaf certificate pins.
 The invitation expires after three minutes and is consumed by one authenticated
 exchange. Cancel, closing the screen, or leaving the Android screen invalidates
 it. Android recreation opens a new window; old screenshots cannot resume it.
-A successful exchange saves both full certificates and observed transfer routes.
+A successful exchange saves both full certificates. When a device advertises,
+its peer saves the generated `.local` name and transfer port, with the IP observed
+during pairing as fallback. Otherwise the IP is the primary route. The invitation
+itself still uses numeric addresses and a temporary TCP port.
 Aliases are suggested locally and can be edited before approval. A display name
 or discovery record alone never authorizes a peer.
 
@@ -52,7 +55,7 @@ Pairing has two distinct connections, both implemented by OpenSSL 3.0 or newer:
    precede publishing trusted-peer records. Storage and completion receipts are
    exchanged before reporting success.
 
-Invitations use `beam-pair:2:` and TCP hellos use `beam-pair/2`. Version 1
+Invitations use `beam-pair:3:` and TCP hellos use `beam-pair/3`. Both authenticated exchanges carry the same transfer hostname, which can be empty. Version 1 and 2
 invitations and handshakes are rejected without fallback: update both devices
 before new pairing. Existing identities, saved peers, manual certificate pairing,
 and the `beam/4` transfer protocol remain unchanged.
@@ -77,8 +80,9 @@ Private keys always stay on their original devices.
 
 ## Advanced manual pairing
 
-A peer may have a primary and optional fallback numeric endpoint. Beam tries them
-in order, retrying only safe connection failures before authentication. An explicit
+A peer may have a primary and optional fallback address. Both accept IPs and
+`.local` names. Beam can try the fallback after failed lookup or a safe connection
+failure before authentication. A certificate mismatch always stops the attempt. An explicit
 `--endpoint` overrides both. Tailscale IPs are ordinary endpoints; discover them
 separately from LAN mDNS. Updates preserve the approved certificate. Existing peer
 records and backups remain readable; newly written records and backups use newer
@@ -163,7 +167,7 @@ If the peer's address changes, keep its identity and update only routing:
 ./build/beam send photo.jpg laptop --endpoint '[fe80::1%12]:4269'
 ```
 
-Copy a numeric endpoint from discovery or supply one directly. Discovery cannot
+Copy an endpoint from discovery or supply a hostname and port directly. Discovery cannot
 create, change, or approve trust. The certificate's persistent DNS identity is
 checked instead of the current IP address, and its exact fingerprint must match
 the paired certificate. The CLI does not resolve aliases using advertised names.
@@ -202,10 +206,9 @@ and show the result of that check; refreshing the saved list does not imply a
 connectivity check. **Add device** keeps the QR and invitation flows.
 **My identity** exposes only your public certificate and full SHA-256 fingerprint.
 
-**Edit** changes the local name and IP/port together. Names retain the CLI alias
+**Edit** changes the local name and address together. Names retain the CLI alias
 rules (lowercase, 1–63 characters, starting with a letter); the remote device's
-name is unaffected. Use `IP:PORT` or `[IPv6]:PORT`. Leave a route blank to remove
-it. Both accept numeric IPv4 or IPv6 addresses.
+name is unaffected. Use `studio.local:4269`, `IP:PORT` or `[IPv6]:PORT`. Leave a route blank to remove it.
 Renaming preserves the certificate and does not require pairing again.
 
 ```sh
@@ -283,8 +286,10 @@ using a system temporary directory with symlinked ancestors, use its resolved
 path (for example `/private/tmp` on macOS).
 
 `identity.pem` contains the private key and certificate together so initialization
-can publish them atomically. Each `NAME.peer` holds an optional numeric endpoint
-and the approved public certificate. Directory-relative operations reject
+can publish them atomically. Each `NAME.peer` stores its primary and fallback routes and the approved public
+certificate. The separate `hostname` file holds the generated name and optional
+alias. The pairing journal includes both routes and accepts older IP-only records.
+Older builds cannot read saved devices or backups containing hostnames. Directory-relative operations reject
 symlink/hardlink records; a process lock serializes initialization and mutations.
 Writes use exclusive temporary files, flush them, publish atomically, and flush
 the directory. A crash may leave a `.pending-*` file; these never become identities

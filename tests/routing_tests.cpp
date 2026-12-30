@@ -45,6 +45,16 @@ void unit_tests() {
     require(beam::endpoint_string(beam::numeric_endpoint("[::ffff:127.0.0.1]:4269")) ==
                 "127.0.0.1:4269",
             "mapped loopback was not normalized");
+    peer.endpoint = "Phone.LOCAL.:4269";
+    peer.fallback_endpoint = "phone.local:4269";
+    require(beam::peer_endpoints(peer).size() == 1 &&
+                beam::peer_endpoints(peer).front().host == "phone.local",
+            "mDNS route normalization failed");
+    for (const auto* bad : {"a.b.local:1", "-a.local:1", "a-.local:1", "a.local:0", "a.local:65536",
+                            "[a.local]:1", "a local:1", "bad:1", "a.local..:1", "a.example:5"})
+        rejects([&] { static_cast<void>(beam::transfer_endpoint(bad)); });
+    rejects([] { static_cast<void>(beam::transfer_endpoint(std::string(64, 'x') + ".local:1")); });
+    rejects([] { static_cast<void>(beam::numeric_endpoint("a.local:1")); });
     peer.endpoint.clear();
     peer.fallback_endpoint.clear();
     require(beam::peer_endpoints(peer).empty(), "empty peer invented a route");

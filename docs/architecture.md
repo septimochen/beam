@@ -128,13 +128,21 @@ endpoint. See [the roadmap](ROADMAP.md) before expanding the current scope.
 
 ## Endpoint routing
 
-`routing.hpp` validates and normalizes numeric endpoints and selects the primary
-followed by the optional fallback, deduplicating equivalent addresses. The sender
+`routing.hpp` validates numeric and single-label `.local` endpoints and selects the primary
+followed by the optional fallback, deduplicating equivalent addresses. The shared connection path resolves a hostname on demand with a bounded,
+cancellable lookup. The transport receives only numeric addresses. The sender
 uses the same pinned credentials for each candidate. It retries only backend-marked
 connectivity failures before authentication or application streams; it never
 replays offers or payloads after a failure.
 
 ## LAN discovery
+
+`LanAdvertisement` owns a worker that refreshes the address records for the
+generated hostname and optional alias. On desktop it also owns a DNS-SD service
+registration. macOS registers records with Bonjour. Linux uses native Avahi
+entry groups because its compatibility layer lacks record registration. Android
+uses a bounded native packet reader and multicast sockets. Its foreground service
+owns the Wi-Fi multicast lock and does not call back into Kotlin from the worker.
 
 `include/beam/discovery.hpp` exposes bounded browsing and an RAII receiver
 advertisement. `src/discovery/dnssd.cpp` owns Bonjour/Avahi references behind that

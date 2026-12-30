@@ -57,6 +57,14 @@ ScrollView {
                 Layout.fillWidth: true
             }
             ActionButton {
+                text: "LAN settings"
+                onClicked: {
+                    page.model.load_hostnames();
+                    hostnameAlias.text = page.snapshot.hostnameAlias || "";
+                    network.open();
+                }
+            }
+            ActionButton {
                 text: "My identity"
                 onClicked: {
                     page.model.show_identity();
@@ -275,6 +283,51 @@ ScrollView {
                 onClicked: {
                     page.model.unpair_device(page.removing);
                     unpair.close();
+                }
+            }
+        }
+    }
+    Dialog {
+        id: network
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(480, parent.width - 48)
+        modal: true
+        title: "LAN settings"
+        ColumnLayout {
+            width: network.availableWidth
+            spacing: 14
+            BodyText {
+                Layout.fillWidth: true
+                text: "Paired hostname · " + (page.snapshot.hostname || "")
+            }
+            BodyText {
+                Layout.fillWidth: true
+                text: page.snapshot.advertise ? "Both names are visible on your local network while receiving." : "LAN advertising is disabled in this session."
+            }
+            Field {
+                id: hostnameAlias
+                Layout.fillWidth: true
+                placeholderText: "Optional alias, e.g. studio.local"
+                maximumLength: 70
+            }
+            BodyText {
+                Layout.fillWidth: true
+                text: page.snapshot.deviceError || "Leave the alias empty to remove it. Paired devices keep using the generated name."
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ActionButton {
+                    text: "Cancel"
+                    onClicked: network.close()
+                }
+                ActionButton {
+                    text: "Save"
+                    highlighted: true
+                    onClicked: {
+                        if (page.model.save_hostname_alias(hostnameAlias.text))
+                            network.close();
+                    }
                 }
             }
         }

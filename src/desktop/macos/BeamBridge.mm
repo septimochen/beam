@@ -144,7 +144,10 @@ void report(NSError** output, const std::exception& error) {
             if (service.is_sending() || service.is_checking())
                 throw std::logic_error("Wait for the active transfer before pairing");
             _pairing = std::make_unique<beam::PairingSession>(
-                beam::PairingOptions{_config.state_directory, argument(0), _config.port});
+                beam::PairingOptions{.state_directory = _config.state_directory,
+                                     .device_name = argument(0),
+                                     .transfer_port = _config.port,
+                                     .advertise = _config.advertise});
             _pairing->host();
         } else {
             if (!_pairing) {
@@ -241,11 +244,11 @@ void report(NSError** output, const std::exception& error) {
     try {
         auto& service = [self service];
         const auto action = utf8(command);
-        const auto expected =
-            action == "edit" ? 7U
-            : action == "save" || action == "read" || action == "preview" || action == "import"
-                ? 1U
-                : 0U;
+        const auto expected = action == "edit" ? 7U
+                              : action == "setAlias" || action == "save" || action == "read" ||
+                                      action == "preview" || action == "import"
+                                  ? 1U
+                                  : 0U;
         if (arguments.count != expected)
             throw std::invalid_argument("Invalid device command arguments");
         const auto argument = [&](NSUInteger i) {
@@ -263,6 +266,15 @@ void report(NSError** output, const std::exception& error) {
             store.initialize();
         }
         NSMutableArray<NSString*>* values = [NSMutableArray array];
+        if (action == "hostnames" || action == "setAlias") {
+            beam::IdentityStore store(_config.state_directory, true);
+            if (action == "setAlias")
+                store.set_hostname_alias(argument(0));
+            const auto names = store.hostnames();
+            return @[
+                display(names.generated), display(names.alias), _config.advertise ? @"1" : @"0"
+            ];
+        }
         if (action == "details") {
             for (const auto& peer : beam::IdentityStore(_config.state_directory).peers())
                 [values addObjectsFromArray:@[

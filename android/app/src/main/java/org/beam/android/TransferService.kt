@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.CancellationSignal
 import android.os.Handler
@@ -51,6 +52,28 @@ class TransferService : Service() {
   private val saving = mutableSetOf<String>()
   private var receiveActive = false
   private var session: NativeSession? = null
+  private var multicast: WifiManager.MulticastLock? = null
+  internal var advertise = true
+    private set
+
+  private fun enableMulticast() {
+    if (multicast != null) return
+    // Some devices filter mDNS on Wi-Fi. Keep direct IP transfers available if the lock fails.
+    multicast =
+      runCatching {
+        applicationContext
+          .getSystemService(WifiManager::class.java)
+          ?.createMulticastLock("Beam:mDNS")
+          ?.apply { acquire() }
+      }
+        .getOrNull()
+  }
+
+  private fun releaseMulticast() {
+    multicast?.let { if (it.isHeld) it.release() }
+    multicast = null
+  }
+
   private var preparation: Future<*>? = null
   private var cancellation: CancellationSignal? = null
   @Volatile private var input: InputStream? = null
@@ -136,6 +159,7 @@ class TransferService : Service() {
       val settings = getSharedPreferences("settings", MODE_PRIVATE)
       port = settings.getInt("port", 4269)
       timeoutSeconds = settings.getInt("timeout", 30)
+      advertise = settings.getBoolean("advertise", true)
       receiveFolder = settings.getString("folder", "received") ?: "received"
       // Older releases persisted a completion banner as a setting.
       settings.edit { remove("lastReceivedFile") }
@@ -150,6 +174,7 @@ class TransferService : Service() {
           port,
           timeoutSeconds * 1000,
           folderSync,
+          advertise,
         )
       executor.execute {
         val errors = runCatching {
@@ -172,8 +197,15 @@ class TransferService : Service() {
     main.post(poll)
   }
 
-  internal fun call(command: Int, vararg arguments: String): List<String> =
-    checkNotNull(session) { status }.call(command, *arguments)
+  internal fun call(command: Int, vararg arguments: String): List<String> {
+    if (
+      (command == Command.RECEIVE && advertise) ||
+        command == Command.CHECK ||
+        command == Command.SEND
+    )
+      enableMulticast()
+    return checkNotNull(session) { status }.call(command, *arguments)
+  }
 
   internal fun editSync(action: FolderSync.() -> String) {
     executor.execute {
@@ -375,7 +407,13 @@ class TransferService : Service() {
   }
 
   @android.annotation.SuppressLint("UseKtx") // Preserve the checked synchronous commit result.
-  internal fun saveSettings(folder: String, port: Int, timeout: Int) {
+  internal fun saveSettings(
+    folder: String,
+    port: Int,
+    timeout: Int,
+    alias: String? = null,
+    advertise: Boolean = this.advertise,
+  ) {
     check(!sending && !receiving && !checking && saving.isEmpty()) {
       "Stop transfers and connectivity checks before editing settings"
     }
@@ -386,21 +424,37 @@ class TransferService : Service() {
     val destination = File(filesDir, folder)
     check(destination.isDirectory || destination.mkdir()) { "Cannot create receive folder" }
     val replacement =
-      NativeSession(File(filesDir.canonicalFile, "identity").path, port, timeout * 1000, folderSync)
+      NativeSession(
+        File(filesDir.canonicalFile, "identity").path,
+        port,
+        timeout * 1000,
+        folderSync,
+        advertise,
+      )
+    val previous = call(Command.HOSTNAMES)[1]
+    try {
+      if (alias != null && alias != previous) replacement.call(Command.SET_HOSTNAME_ALIAS, alias)
+    } catch (error: Exception) {
+      replacement.close()
+      throw error
+    }
     if (
       !getSharedPreferences("settings", MODE_PRIVATE)
         .edit()
         .putString("folder", folder)
         .putInt("port", port)
         .putInt("timeout", timeout)
+        .putBoolean("advertise", advertise)
         .commit()
     ) {
       replacement.close()
+      if (alias != null && alias != previous) call(Command.SET_HOSTNAME_ALIAS, previous)
       error("Cannot save settings")
     }
     session?.close()
     session = replacement
     receiveFolder = folder
+    this.advertise = advertise
     this.port = port
     timeoutSeconds = timeout
     report("Settings saved. Start receiving to apply them now.")
@@ -526,6 +580,7 @@ class TransferService : Service() {
   }
 
   private fun finishIdle() {
+    if (!sending && !(receiving && advertise) && !checking) releaseMulticast()
     if (!sending && !receiving && !checking && saving.isEmpty() && foreground) {
       stopForeground(STOP_FOREGROUND_REMOVE)
       foreground = false
@@ -641,6 +696,7 @@ class TransferService : Service() {
     executor.shutdownNow()
     session?.close() // Cancels and joins both native workers before deleting their mailbox.
     session = null
+    releaseMulticast()
     folderSync.close()
     downloads.shutdownNow()
     cleanupStaged()

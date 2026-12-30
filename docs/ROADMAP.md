@@ -157,8 +157,7 @@ privacy design, and native desktop verification limits.
 - [x] macOS Debug `make check`, Release core/desktop suite, ASan/UBSan,
   scaffold-only build, Android Kotlin formatting/lint/unit tests, and ARM64 APK.
 
-Beam 0.8.0 retains wire protocol v3 and existing identity/route records. Android
-uses saved numeric endpoints; LAN discovery/advertisement remains a desktop/CLI feature. Physical-device LAN/tailnet behavior,
+Beam 0.8.0 retains wire protocol v3 and existing identity/route records. The current receiver also supports [LAN hostnames](discovery.md#lan-hostnames) on Android. Physical-device LAN/tailnet behavior,
 OEM background policy, and third-party provider compatibility remain unverified.
 See [Android](android.md) for build, install, pairing, and validation details.
 

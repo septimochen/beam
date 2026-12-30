@@ -152,14 +152,16 @@ Session& session(jlong handle) {
 extern "C" JNIEXPORT jlong JNICALL Java_org_beam_android_Native_create(JNIEnv* env, jobject,
                                                                        jbyteArray directory,
                                                                        jint port, jint timeout,
-                                                                       jobject destination) {
+                                                                       jobject destination,
+                                                                       jboolean advertise) {
     try {
         if (port < 1 || port > 65535 || timeout < 1 || timeout > 86400000)
             throw std::invalid_argument("Invalid Android port or timeout");
         return static_cast<jlong>(reinterpret_cast<std::uintptr_t>(new Session(
             bytes(env, directory), static_cast<std::uint16_t>(port),
             std::chrono::milliseconds(timeout),
-            destination ? std::make_shared<AndroidDestination>(env, destination) : nullptr)));
+            destination ? std::make_shared<AndroidDestination>(env, destination) : nullptr,
+            advertise == JNI_TRUE)));
     } catch (const std::exception& error) {
         fail(env, error.what());
     } catch (...) {

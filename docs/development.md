@@ -28,7 +28,7 @@ refreshes them on the next configure. Use `-DOPENSSL_ROOT_DIR=/path/to/openssl`
 to select a custom prefix.
 
 On Debian/Ubuntu, install `build-essential`, `libssl-dev` (OpenSSL 3.0+), `perl`, `cmake`, `git`,
-`libavahi-compat-libdnssd-dev`, and `avahi-daemon`. Linux discovery requires a
+`libavahi-compat-libdnssd-dev`, `libavahi-client-dev`, `pkg-config` and `avahi-daemon`. Linux discovery requires a
 running Avahi daemon. Install `clang-format-23` and `clang-tidy-23` from the
 [official LLVM package repository](https://apt.llvm.org/) for your distribution:
 

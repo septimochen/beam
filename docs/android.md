@@ -268,8 +268,7 @@ identity**:
 3. Independently compare each full 64-character SHA-256 fingerprint with the
    identity screen on its original device.
 4. On Android, choose **Pair a device**, import/paste `desktop.pem`, enter a
-   local alias, the independently verified desktop fingerprint, and its numeric
-   address, such as `192.168.1.20:4269` or `[IPv6]:4269`.
+   local alias, the independently verified desktop fingerprint, and its address, such as `studio.local:4269`, `192.168.1.20:4269` or `[IPv6]:4269`.
 5. On desktop, approve Android's public certificate and verified fingerprint:
 
    ```sh
@@ -283,8 +282,13 @@ before updating/removing devices. Pairing must be reciprocal. Empty trust fails
 closed, and system roots/discovery records cannot grant authorization.
 See [pairing](pairing.md) for certificate/storage rules and renewal behavior.
 
-Transfers use saved numeric endpoints. Pairing LAN discovery is available;
-transfer-receiver DNS-SD remains disabled. A manually entered numeric tailnet
+**Settings** shows the stable `.local` hostname and lets you edit an optional
+alias or disable LAN advertising. Stop receiving before editing. A foreground
+receiver advertises both names and one Beam transfer service by default. The
+native mDNS worker publishes addresses on Wi-Fi and Ethernet and withdraws them
+when stopped. The service requests Wi-Fi multicast reception while advertising,
+sending or checking. This can use extra battery. QR and pasted invitations still
+work without multicast. Update both devices for new pairings. A manually entered numeric tailnet
 address works when the Android Tailscale VPN and peer routing permit UDP; this
 does not change Beam's certificate verification.
 
@@ -420,7 +424,7 @@ and host tests do not establish those behaviors.
 
 **Manage devices** opens a native screen with search, device cards, saved routes,
 connection checks, refresh, Add device, and My identity. Edit a device's local name,
-IP/port, and optional fallback endpoint together. Enable **Replace certificate** to
+hostname or IP with port, and optional fallback endpoint together. Enable **Replace certificate** to
 choose/paste a new public certificate and verify its full SHA-256 fingerprint.
 Invalid edits keep the form open. **More** shows the certificate or confirms unpair.
 

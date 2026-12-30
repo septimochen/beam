@@ -5,7 +5,13 @@ internal object Native {
     System.loadLibrary("beam-android")
   }
 
-  external fun create(directory: ByteArray, port: Int, timeout: Int, folderSync: FolderSync?): Long
+  external fun create(
+    directory: ByteArray,
+    port: Int,
+    timeout: Int,
+    folderSync: FolderSync?,
+    advertise: Boolean,
+  ): Long
 
   external fun syncCancelled(token: Long): Boolean
 
@@ -19,9 +25,10 @@ internal class NativeSession(
   port: Int = 4269,
   timeout: Int = 30000,
   folderSync: FolderSync? = null,
+  advertise: Boolean = false,
 ) : AutoCloseable {
   private var handle =
-    Native.create(directory.toByteArray(Charsets.UTF_8), port, timeout, folderSync)
+    Native.create(directory.toByteArray(Charsets.UTF_8), port, timeout, folderSync, advertise)
 
   fun call(command: Int, vararg arguments: String): List<String> {
     check(handle != 0L) { "Beam session is closed" }
@@ -66,4 +73,6 @@ internal object Command {
   const val EXPORT_DEVICES = 23
   const val PREVIEW_DEVICES = 24
   const val IMPORT_DEVICES = 25
+  const val HOSTNAMES = 26
+  const val SET_HOSTNAME_ALIAS = 27
 }

@@ -17,6 +17,7 @@ struct DiscoveryOptions {
     std::chrono::milliseconds timeout{3000};
     std::stop_token stop_token{};
     std::function<bool()> should_cancel{};
+    std::string registration_host{};
 };
 class DiscoveryError : public std::runtime_error {
   public:
@@ -27,6 +28,9 @@ class DiscoveryError : public std::runtime_error {
 [[nodiscard]] bool is_discovery_name(std::string_view name) noexcept;
 [[nodiscard]] std::vector<DiscoveredDevice> discover_devices(const DiscoveryOptions& options = {});
 
+// Resolve an already validated .local route without browsing for a service.
+[[nodiscard]] std::vector<Endpoint> resolve_local(const Endpoint& route,
+                                                  const DiscoveryOptions& options);
 // Register only after the QUIC listener is bound. Destruction withdraws the
 // service and joins its worker before releasing callback contexts.
 class ReceiverAdvertisement {

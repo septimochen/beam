@@ -93,7 +93,15 @@ find or update its address:
 ./build/beam peer laptop --endpoint 192.168.1.60:4269
 ```
 
-Use an endpoint from discovery. A changed address does not require re-pairing.
+You can also use a `.local` hostname. On the receiving device, run
+`beam hostname` to see its stable name or `beam hostname set studio.local` to add
+an alias. On the sender, try `beam send hello.txt laptop --endpoint studio.local:4269`.
+The name must be reachable on the same multicast-capable network.
+
+Update both devices before pairing by QR or invitation. New pairings save the
+generated name and the current IP as a fallback when advertising is enabled.
+Existing peers keep their addresses. Edit them directly without pairing again.
+See [LAN hostnames](docs/discovery.md#lan-hostnames) for settings and troubleshooting.
 
 ### 5. Send text or a URL
 
@@ -168,7 +176,7 @@ foreground controls, APK paths, and platform verification.
 
 ## Useful options and tips
 
-A paired device can have a primary and an optional fallback numeric endpoint:
+A paired device can have a primary address and an optional fallback. Either accepts an IP or a `.local` hostname.
 
 ```sh
 ./build/beam peer laptop --endpoint 192.168.1.50:4269
@@ -176,8 +184,8 @@ A paired device can have a primary and an optional fallback numeric endpoint:
 ./build/beam send hello.txt laptop
 ```
 
-Beam tries the primary first and falls back only for connection failures before
-authentication. `--endpoint` overrides both for one transfer. Tailscale IPs work
+Beam tries the primary first and falls back if lookup fails or the connection fails safely before
+authentication. A certificate mismatch stops the transfer. `--endpoint` overrides both for one transfer. Tailscale IPs work
 as ordinary endpoints; obtain them separately because LAN discovery uses mDNS.
 See [pairing](docs/pairing.md) for storage compatibility and trust.
 
@@ -187,7 +195,7 @@ exclude rules, and on-demand updates that preserve Android edits.
 
 - Use `beam peers` to list trusted devices and `beam unpair NAME` to remove one.
   Restart a running receiver after removal to apply the change.
-- Add `--endpoint IP:PORT` to `send`, `text`, or `check` to use an address for just that transfer.
+- Add `--endpoint HOST:PORT` to `send`, `text`, or `check` to use an address for just that transfer.
   Discovery supplies addresses; pairing verifies identity.
 - Use `[IPv6]:4269` for an IPv6 endpoint.
 - Add `--no-discovery` to `receive` to keep it unadvertised; omit `--name` in that case.

@@ -66,7 +66,7 @@ struct PairingSession::Impl {
     mutable std::mutex mutex;
     std::condition_variable changed;
     PairingSnapshot value;
-    std::string approval_alias;
+    std::string approval_alias, hostname;
     bool rejected = false;
     std::jthread worker;
     explicit Impl(PairingOptions configuration) : options(std::move(configuration)) {
@@ -77,6 +77,10 @@ struct PairingSession::Impl {
                 "Invalid pairing lifetime or transfer port");
         IdentityStore store(options.state_directory, true);
         store.initialize();
+#if defined(BEAM_HAS_DISCOVERY) || defined(__ANDROID__)
+        if (options.advertise)
+            hostname = store.hostnames().generated;
+#endif
         if (store.has_incomplete_pairing()) {
             value.state = PairingState::incomplete;
             value.message = "Incomplete pairing: retry with the same device and alias, or forget "
@@ -155,7 +159,7 @@ struct PairingSession::Impl {
     }
     void finish(net::Tls& tls, const std::vector<std::string>& fields, std::stop_token stop,
                 net::Deadline deadline) {
-        require(fields.size() == 4 && fields[0] == "identity", "Invalid pairing identity frame");
+        require(fields.size() == 5 && fields[0] == "identity", "Invalid pairing identity frame");
         validate_name(fields[1]);
         const auto remote = IdentityStore::validate_public_certificate(fields[2]);
         const auto transfer_port = port_number(fields[3]);
@@ -177,8 +181,12 @@ struct PairingSession::Impl {
         publish(PairingState::saving, "Saving reciprocal trust…");
         {
             IdentityStore store(options.state_directory);
-            store.prepare_pairing(
-                {alias, endpoint_string({tls.remote_host(), transfer_port}), remote});
+            const auto ip = endpoint_string({tls.remote_host(), transfer_port});
+            if (fields[4].empty())
+                store.prepare_pairing({alias, ip, remote});
+            else
+                store.prepare_pairing(
+                    {alias, endpoint_string({fields[4], transfer_port}), remote, ip});
         }
         tls.send({"prepared"});
         require(tls.read() == std::vector<std::string>{"prepared"}, "Peer did not prepare pairing");
@@ -201,9 +209,9 @@ struct PairingSession::Impl {
         const auto local = IdentityStore(options.state_directory).identity();
         const auto session_id = wire::random_hex(16);
         bootstrap.send({"identity", options.device_name, local.certificate_pem,
-                        std::to_string(options.transfer_port), session_id});
+                        std::to_string(options.transfer_port), hostname, session_id});
         auto fields = bootstrap.read();
-        require(fields.size() == 5 && fields[0] == "identity" && wire::hex_string(fields[4], 32),
+        require(fields.size() == 6 && fields[0] == "identity" && wire::hex_string(fields[5], 32),
                 "Invalid pairing identity frame");
         validate_name(fields[1]);
         static_cast<void>(port_number(fields[3]));
@@ -211,8 +219,10 @@ struct PairingSession::Impl {
         require(remote.fingerprint != local.fingerprint, "Cannot pair this device with itself");
         require(expected_fingerprint.empty() || remote.fingerprint == expected_fingerprint,
                 "Invitation host certificate mismatch");
-        const auto proof_id = server ? session_id : fields[4];
-        fields.resize(4);
+        require(fields[4].empty() || mdns_hostname(fields[4]) == fields[4],
+                "Invalid pairing hostname");
+        const auto proof_id = server ? session_id : fields[5];
+        fields.resize(5);
         publish(PairingState::verifying, "Verifying possession of both device keys…");
         auto credentials = IdentityStore(options.state_directory).pairing_credentials(remote);
         const auto proof_deadline =
@@ -222,17 +232,17 @@ struct PairingSession::Impl {
             require(listener != nullptr, "Missing pairing listener");
             socket = listener->accept(stop, proof_deadline);
             require(net::read_hello(socket, stop, proof_deadline) ==
-                        std::vector<std::string>{"beam-pair/2", "proof", proof_id},
+                        std::vector<std::string>{"beam-pair/3", "proof", proof_id},
                     "Invalid key-proof session");
         } else {
             socket = net::connect(endpoint, stop, proof_deadline);
-            net::send_hello(socket, {"beam-pair/2", "proof", proof_id}, stop, proof_deadline);
+            net::send_hello(socket, {"beam-pair/3", "proof", proof_id}, stop, proof_deadline);
         }
         net::Tls proof(std::move(socket), server, {}, credentials, remote, stop, deadline);
         // The authenticated identity data is repeated on the certificate-bound
         // connection, preventing approvals from crossing concurrent sessions.
         proof.send({"identity", options.device_name, local.certificate_pem,
-                    std::to_string(options.transfer_port)});
+                    std::to_string(options.transfer_port), hostname});
         require(proof.read() == fields, "Pairing identity changed during key proof");
         finish(proof, fields, stop, deadline);
     }
@@ -266,7 +276,7 @@ struct PairingSession::Impl {
                 const auto handshake_deadline =
                     std::min(deadline, std::chrono::steady_clock::now() + std::chrono::seconds(10));
                 const auto hello = net::read_hello(socket, stop, handshake_deadline);
-                require(hello.size() == 3 && hello[0] == "beam-pair/2" &&
+                require(hello.size() == 3 && hello[0] == "beam-pair/3" &&
                             (hello[1] == "invitation" && hello[2] == invitation.id),
                         "Invalid or expired pairing request");
                 net::Tls bootstrap(std::move(socket), true, invitation.secret, {}, {}, stop,
@@ -319,7 +329,7 @@ struct PairingSession::Impl {
         require(socket.fd >= 0, "Pairing host unreachable. Both devices must be on the same LAN.");
         const auto handshake_deadline =
             std::min(deadline, std::chrono::steady_clock::now() + std::chrono::seconds(10));
-        net::send_hello(socket, {"beam-pair/2", "invitation", invitation.id}, stop,
+        net::send_hello(socket, {"beam-pair/3", "invitation", invitation.id}, stop,
                         handshake_deadline);
         net::Tls bootstrap(std::move(socket), false, invitation.secret, {}, {}, stop,
                            handshake_deadline);

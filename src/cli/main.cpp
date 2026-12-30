@@ -8,6 +8,7 @@
 #endif
 #ifdef BEAM_HAS_DISCOVERY
 #include "beam/discovery.hpp"
+#include "beam/lan.hpp"
 #endif
 #ifdef BEAM_HAS_QUIC
 #include "beam/identity.hpp"
@@ -37,24 +38,26 @@ void print_help() {
            "  beam --help\n"
            "  beam --version\n"
            "  beam identity init|show|export [--state-dir DIR]\n"
+           "  beam hostname [set NAME.local | clear] [--state-dir DIR]\n"
+           "  HOST accepts an IP address or a .local hostname.\n"
            "  beam pairing host|join|forget [--state-dir DIR] [--name NAME]\n"
            "  beam pairing host --qr [--name NAME]\n"
-           "  beam pair NAME --cert PEM --fingerprint SHA256 [--endpoint IP:PORT] [--state-dir "
+           "  beam pair NAME --cert PEM --fingerprint SHA256 [--endpoint HOST:PORT] [--state-dir "
            "DIR]\n"
            "  beam peers [--state-dir DIR]\n"
            "  beam peers export FILE [--state-dir DIR]\n"
            "  beam peers import FILE [--approve] [--state-dir DIR]\n"
-           "  beam peer NAME [--rename NAME] [--endpoint IP:PORT | --clear-endpoint]\n"
+           "  beam peer NAME [--rename NAME] [--endpoint HOST:PORT | --clear-endpoint]\n"
            "  beam peer NAME --cert PEM --fingerprint VERIFIED_SHA256 [--state-dir DIR]\n"
            "  beam unpair NAME [--state-dir DIR]\n"
-           "  beam peer NAME --endpoint IP:PORT [--state-dir DIR]\n"
-           "  beam peer NAME --fallback-endpoint IP:PORT [--state-dir DIR]\n"
+           "  beam peer NAME --endpoint HOST:PORT [--state-dir DIR]\n"
+           "  beam peer NAME --fallback-endpoint HOST:PORT [--state-dir DIR]\n"
            "  beam peer NAME --clear-fallback [--state-dir DIR]\n"
-           "  beam send FILE PEER [--endpoint IP:PORT] [--state-dir DIR] [--timeout SECONDS] "
+           "  beam send FILE PEER [--endpoint HOST:PORT] [--state-dir DIR] [--timeout SECONDS] "
            "[--no-progress]\n"
-           "  beam text TEXT PEER [--endpoint IP:PORT] [--state-dir DIR] [--timeout SECONDS] "
+           "  beam text TEXT PEER [--endpoint HOST:PORT] [--state-dir DIR] [--timeout SECONDS] "
            "[--no-progress]\n"
-           "  beam check PEER [--endpoint IP:PORT] [--state-dir DIR] [--timeout SECONDS]\n"
+           "  beam check PEER [--endpoint HOST:PORT] [--state-dir DIR] [--timeout SECONDS]\n"
            "  beam receive [--output DIR] [--listen PORT] [--state-dir DIR] [--name NAME] "
            "[--no-discovery] [--once]\n"
            "  beam sync set NAME --source DIR --peer PEER --target TARGET "
@@ -64,7 +67,7 @@ void print_help() {
            "  beam devices [--timeout SECONDS]\n"
            "  beam receive --listen PORT [--output DIR] --cert PEM --key PEM --ca PEM "
            "[--timeout SECONDS] [--no-progress] [--name NAME] [--no-discovery] [--once]\n"
-           "  beam send IP:PORT FILE --cert PEM --key PEM --ca PEM [--server-name NAME] "
+           "  beam send HOST:PORT FILE --cert PEM --key PEM --ca PEM [--server-name NAME] "
            "[--timeout SECONDS] [--no-progress]\n\n"
            "Receive files and text until Ctrl-C; --once exits after one transfer.\n"
            "--endpoint overrides all saved routes. Fallback only precedes authentication.\n"
@@ -220,8 +223,11 @@ int pairing_command(int argc, char** argv) {
     if (command != "host" && command != "join" && command != "forget")
         throw std::invalid_argument("Unknown pairing command");
     beam::PairingOptions options{beam::default_state_directory()};
-    if (command == "host" || command == "join")
-        options.transfer_port = beam::load_config(beam::default_config_file()).listen_port;
+    if (command == "host" || command == "join") {
+        const auto defaults = beam::load_config(beam::default_config_file());
+        options.transfer_port = defaults.listen_port;
+        options.advertise = defaults.discovery;
+    }
     bool qr = false;
     std::map<std::string, bool> seen;
     for (int index = 3; index < argc; ++index) {
@@ -366,6 +372,20 @@ int identity_command(int argc, char** argv) {
             throw std::invalid_argument(std::string("missing required option ") + name);
         return options.at(name);
     };
+    if (command == "hostname") {
+        beam::IdentityStore store(state_directory(options), true);
+        if (positional.size() == 2 && positional[0] == "set" && !positional[1].empty())
+            store.set_hostname_alias(positional[1]);
+        else if (positional.size() == 1 && positional[0] == "clear")
+            store.set_hostname_alias({});
+        else if (!positional.empty())
+            throw std::invalid_argument("Use beam hostname [set NAME.local | clear]");
+        const auto names = store.hostnames();
+        std::cout << "Hostname: " << names.generated << '\n';
+        if (!names.alias.empty())
+            std::cout << "Alias: " << names.alias << '\n';
+        return 0;
+    }
     if (command == "identity") {
         if (positional.size() != 1 ||
             (positional[0] != "init" && positional[0] != "show" && positional[0] != "export"))
@@ -607,15 +627,16 @@ int transfer_command(int argc, char** argv, bool receive) {
             static_cast<void>(number(options.at("--listen"), 65535, "listen port"));
     } else {
         if (positional.size() != 2)
-            throw std::invalid_argument(typed ? command + " requires CONTENT and PEER"
-                                              : "send requires IP:PORT and FILE, or FILE and PEER");
+            throw std::invalid_argument(typed
+                                            ? command + " requires CONTENT and PEER"
+                                            : "send requires HOST:PORT and FILE, or FILE and PEER");
         if (typed)
             beam::validate_content(beam::ContentKind::text, positional[0]);
         if (!typed && !checking && (manual || positional[0].find(':') != std::string::npos)) {
             if (!manual)
                 static_cast<void>(required("--cert"));
             try {
-                endpoint = beam::parse_endpoint(positional[0]);
+                endpoint = beam::transfer_endpoint(positional[0]);
             } catch (const std::exception& error) {
                 throw std::invalid_argument(error.what());
             }
@@ -653,11 +674,11 @@ int transfer_command(int argc, char** argv, bool receive) {
             const auto peer = store.peer(positional[1]);
             const auto candidates =
                 options.contains("--endpoint")
-                    ? std::vector{beam::numeric_endpoint(options.at("--endpoint"))}
+                    ? std::vector{beam::transfer_endpoint(options.at("--endpoint"))}
                     : beam::peer_endpoints(peer);
             if (candidates.empty())
-                throw std::invalid_argument("peer has no endpoint; use --endpoint IP:PORT or "
-                                            "beam peer NAME --endpoint IP:PORT");
+                throw std::invalid_argument("peer has no endpoint; use --endpoint HOST:PORT or "
+                                            "beam peer NAME --endpoint HOST:PORT");
             endpoint = candidates.front();
             configuration.fallback_endpoints.assign(candidates.begin() + 1, candidates.end());
             if (candidates.size() > 1)
@@ -737,11 +758,13 @@ int transfer_command(int argc, char** argv, bool receive) {
         }
         std::cerr << "Receive directory: " << output.string() << '\n';
 #ifdef BEAM_HAS_DISCOVERY
-        std::unique_ptr<beam::ReceiverAdvertisement> advertisement;
+        std::unique_ptr<beam::LanAdvertisement> advertisement;
         configuration.should_cancel = [&] {
             if (advertisement) {
                 try {
                     advertisement->check();
+                    if (const auto warning = advertisement->take_warning(); !warning.empty())
+                        std::cerr << "beam: " << warning << '\n';
                 } catch (const std::exception& error) {
                     progress_line.finish();
                     std::cerr << "beam: LAN advertisement stopped: " << error.what() << '\n';
@@ -760,10 +783,15 @@ int transfer_command(int argc, char** argv, bool receive) {
                 beam::DiscoveryOptions discovery;
                 discovery.should_cancel = [] { return interrupted != 0; };
                 try {
-                    advertisement = std::make_unique<beam::ReceiverAdvertisement>(
-                        port, options.contains("--name") ? options.at("--name") : "Beam",
-                        discovery);
+                    advertisement = std::make_unique<beam::LanAdvertisement>(
+                        state_directory(options), port,
+                        options.contains("--name") ? options.at("--name") : "Beam", discovery);
                     std::cerr << "LAN receiver name: " << advertisement->name() << '\n';
+                    const auto names =
+                        beam::IdentityStore::read_hostnames(state_directory(options));
+                    std::cerr << "Hostname: " << names.generated << ':' << port << '\n';
+                    if (!names.alias.empty())
+                        std::cerr << "Alias: " << names.alias << ':' << port << '\n';
                 } catch (const beam::DiscoveryError& error) {
                     if (error.cancelled)
                         throw;
@@ -847,8 +875,8 @@ int main(int argc, char** argv) {
     try {
         if (command == "url")
             throw std::invalid_argument("URL mode was removed; use beam text URL PEER");
-        if (command == "identity" || command == "pair" || command == "peers" ||
-            command == "unpair" || command == "peer") {
+        if (command == "hostname" || command == "identity" || command == "pair" ||
+            command == "peers" || command == "unpair" || command == "peer") {
 #ifdef BEAM_HAS_QUIC
             return identity_command(argc, argv);
 #else
