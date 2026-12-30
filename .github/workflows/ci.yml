@@ -115,7 +115,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libmsquic libssl-dev perl libavahi-compat-libdnssd-dev libavahi-client-dev avahi-daemon qt6-base-dev qt6-qpa-plugins qt6-declarative-dev qt6-declarative-dev-tools qml6-module-qtquick qml6-module-qtquick-window qml6-module-qtquick-layouts qml6-module-qtquick-controls qml6-module-qtquick-templates qml6-module-qtqml-workerscript qml6-module-qtqml qml6-module-qtqml-models desktop-file-utils clang-format-23 clang-tidy-23
       - name: Check Linux desktop and CLI
-        run: make deps check BUILD_TYPE=Release
+        shell: bash
+        run: |
+          if ! make deps check BUILD_TYPE=Release 2>&1 | tee "$RUNNER_TEMP/beam-check.log"; then
+            # Surface build errors and failed test names alongside the clang-tidy annotations.
+            grep -m 10 -E ':( fatal)? error: |^CMake Error|undefined reference to|^[[:space:]]*[0-9]+ - .*\((Failed|Timeout|Subprocess aborted|SEGFAULT)\)' \
+              "$RUNNER_TEMP/beam-check.log" | while IFS= read -r message; do
+              echo "::error::${message//%/%25}"
+            done
+            exit 1
+          fi
       - name: Package Linux desktop and CLI
         if: inputs.release_version
         run: make package-linux
