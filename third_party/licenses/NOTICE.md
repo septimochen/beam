@@ -7,7 +7,7 @@ Seamless pairing uses OpenSSL (Apache-2.0); Android uses the existing quictls
 build shared with MsQuic.
 https://www.openssl.org/
 
-Android scanning also uses Apache-2.0 AndroidX Activity/CameraX and ZXing 3.5.4.
+Android scanning also uses Apache-2.0 AndroidX Activity/CameraX and ZXing 3.6.0.
 https://developer.android.com/jetpack/androidx
 https://github.com/zxing/zxing
 
